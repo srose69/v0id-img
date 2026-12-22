@@ -37,3 +37,17 @@ not a ground truth.
 No model training was run as part of this branch. Before training, establish
 the actual v0id-img input contract, the path for encoding real photos,
 zero-edit reconstruction quality and whether masks are supported as an input.
+
+## Candidate face parsing check
+
+`segment_candidate.py` runs facexlib BiSeNet 0.3.0 on CPU against a manually
+selected crop. It verifies the upstream weight SHA-256, keeps facial labels and
+excludes glasses, hair, background and neck. The result requires manual review.
+Tested on the hand-occluded sample, the parser labelled part of the hand as
+face, so that candidate was rejected. The output must not enter the training
+set merely because the operation completed.
+
+The separate public [v0id](https://github.com/srose69/v0id) project currently
+describes text language-model training. It does not establish an image editing
+input contract for this branch. Its repository states Apache 2.0 plus Commons
+Clause. This experiment does not copy its implementation.
