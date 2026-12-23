@@ -62,7 +62,7 @@ class ImgBlock(nn.Module):
         with torch.no_grad():
             self.delta[:, 2].normal_(0.0, weak)                                      # gates: weak noise; shifts and scales: zero
         used = {DW, LOOP0 + max_loops} | ({ATT} if block.attn is not None else set()) | ({SH} if block.shared is not None else set()) \
-            | set(range(LOOP0, LOOP0 + min(block.loops.most, max_loops)))
+            | set(range(LOOP0, LOOP0 + max_loops))                                  # every iteration of the loop: an effort may ask a block for more than it was trained with
         self.residual_type = cfg.block_residual(index)
         self.plain = self.residual_type == 'plain'                                  # the kernels add the branch to the state themselves
         self.residuals = nn.ModuleList([make_residual(cfg, self.residual_type) if which in used else None for which in range(n_sets(max_loops))])

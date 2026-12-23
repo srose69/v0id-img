@@ -34,6 +34,11 @@ def static_second(blocks):
     return blocks
 
 
+def fewer_loops(blocks):
+    blocks[0]['loops'] = 2                                          # the other block has 3: the model has three sets of loop connections
+    return blocks
+
+
 def visual_memory(blocks):
     blocks[0]['vmemory'] = True
     blocks[1]['vmemory'] = True
@@ -50,6 +55,7 @@ VARIANTS = {
     'gate': dict(residual={'type': 'gate'}),
     'mhc': dict(residual={'type': 'mhc', 'streams': 3, 'sinkhorn_iters': 5}),
     'static': dict(residual={'type': 'static', 'streams': 3, 'sinkhorn_iters': 5}),
+    'fewer': dict(residual={'type': 'static', 'streams': 3, 'sinkhorn_iters': 5}, blocks=fewer_loops),
     'mixed': dict(residual={'type': 'mhc', 'streams': 2, 'sinkhorn_iters': 4}, blocks=static_second),
     'ple': dict(ple={'dim': 16}),
     'kv_from': dict(blocks=kv_from),
@@ -124,14 +130,14 @@ def is_new(name):
         or '.vreader.' in name
 
 
-@pytest.mark.parametrize('name', VARIANTS)
+@pytest.mark.parametrize('name', [n for n in VARIANTS if n != 'fewer'])                  # 'fewer' has a connection that a pass of the trained loops does not run: see below
 def test_the_model_runs_and_every_new_parameter_learns(name):
     model, cfg = build(name)
     batch = make_batch(cfg)
     out = forward(model.train(), batch)
     assert out.velocities[-1][1].shape == (2, 20, cfg.vae.token_channels) and torch.isfinite(out.velocities[-1][1]).all()
     sum(v.pow(2).mean() for _, v in out.velocities).backward()
-    new = [n for n, _ in model.named_parameters() if is_new(n)]
+    new =[n for n, _ in model.named_parameters() if is_new(n)]
     assert new or name == 'kv_from'
     dead = [n for n, p in model.named_parameters() if is_new(n) and (p.grad is None or p.grad.abs().sum() == 0)]
     assert not dead, dead
@@ -143,6 +149,21 @@ def test_mhc_runs_on_streams_and_reads_them_out():
     keys = model.state_dict()
     assert any(k.startswith('readout.head') for k in keys) and any(k.startswith('text_readout.head') for k in keys)
     assert model.blocks[0].residuals[1].streams == 3 and model.text_layers[0].attn_residual.streams == 3
+
+
+@pytest.mark.parametrize('kernels', [False, pytest.param(True, marks=needs_cuda)])
+def test_an_effort_may_ask_a_block_for_more_iterations_than_it_was_trained_with_also_in_training(kernels):
+    from model.block import LOOP0
+    model, cfg = build('fewer')
+    assert all(m is not None for block in model.blocks for m in block.residuals[LOOP0:LOOP0 + model.max_loops])       # a connection for every iteration the loop can run
+    batch = make_batch(cfg)
+    if kernels:
+        model.to(CUDA).enable_kernels(inference=False)
+        batch = {k: v.to(CUDA) for k, v in batch.items()}
+    out = forward(model.train(), batch, outer=1, inner=5)                                       # the first block was trained with 2
+    sum(v.pow(2).mean() for _, v in out.velocities).backward()
+    assert torch.isfinite(out.velocities[-1][1]).all()
+    assert all(p.grad is not None for n, p in model.named_parameters() if '.residuals.' in n)
 
 
 def test_a_block_chooses_its_own_residual_among_the_types_of_the_layout_of_the_state():

@@ -56,6 +56,7 @@ def parse_args(argv=None):
     p.add_argument('--init', type=Path, help='start from the weights of a checkpoint (a fresh optimizer)')
     p.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     p.add_argument('--vae', help='a hub id or a folder of the FLUX.2 VAE (ignored by the toy codec)')
+    p.add_argument('--radio', help='a hub id or a folder of C-RADIO (default nvidia/C-RADIOv4-SO400M; ignored by the toy extractor)')
     p.add_argument('--trust-remote-code', action='store_true', help='C-RADIO runs the code of its repository: allow it')
     p.add_argument('--log-json', action='store_true')
     for name, kind in FLAGS:
@@ -133,7 +134,8 @@ def prepare_cache(args, cfg, section):
     if not sources:
         raise SystemExit(f'no pictures in {args.prepare}')
     captions = json.loads(args.captions.read_text(encoding='utf-8')) if args.captions else None
-    count = ID.prepare(args.cache, sources, cfg, make_codec(cfg, args.vae, device), make_radio(cfg, args.trust_remote_code, device), stage=section['stage'],
+    count = ID.prepare(args.cache, sources, cfg, make_codec(cfg, args.vae, device), make_radio(cfg, args.trust_remote_code, device, args.radio),
+                       stage=section['stage'],
                        crop=tuple(section['crop']), per_source=args.per_source, seed=section['seed'], validation_fraction=section['validation_fraction'],
                        empty_rate=section['empty_rate'], captions=captions, device=device, limit=args.limit)
     print(f'{count} samples in {args.cache}')
@@ -371,7 +373,7 @@ def train(args, cfg, section):
 def evaluate_checkpoint(args):
     from .imgmetrics import evaluate, format_report
     report = evaluate(args.evaluate, args.cache, args.split, args.limit, args.steps_sampler, args.device, args.vae, args.trust_remote_code, args.seed,
-                      args.outer, args.inner)
+                      args.outer, args.inner, args.radio)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / 'report.json').write_text(json.dumps(report, indent=1))
     print(format_report(report))

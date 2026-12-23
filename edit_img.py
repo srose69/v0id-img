@@ -34,6 +34,7 @@ def main(argv=None):
     parser.add_argument('--stages', type=Path, help='a folder for the estimates of the picture during the sampling')
     parser.add_argument('--preview-every', type=int, default=4, help='with --stages: every N steps (default 4)')
     parser.add_argument('--vae', help='a hub id or a folder of the FLUX.2 VAE')
+    parser.add_argument('--radio', help='a hub id or a folder of C-RADIO')
     parser.add_argument('--tiling', action='store_true', help='the VAE works in tiles: large pictures on a small GPU (the latents change a little at the seams)')
     parser.add_argument('--trust-remote-code', action='store_true', help='C-RADIO runs the code of its repository: allow it')
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
@@ -43,7 +44,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     session = EditSession.open(args.model, args.device, args.vae, args.trust_remote_code, kernels=not args.no_kernels, tiling=args.tiling,
-                                 fp4=args.fp4, fp4_act=args.fp4_act)
+                                 fp4=args.fp4, fp4_act=args.fp4_act, radio=args.radio)
     try:
         array, _ = session.fit(read_image(args.source))
     except ValueError as error:

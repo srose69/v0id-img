@@ -1,4 +1,4 @@
-# 500M-A100M: 508M parameters, 101M of them met by a token in one iteration. For a 24 GB card at 512 x 288 with checkpointing by blocks
+# 500M-A100M: 509M parameters, 102M of them met by a token in one iteration. For a 24 GB card at 512 x 288 with checkpointing by blocks
 # (not measured); runs at 2 megapixels. Twelve blocks of width 1024: attention in the 3rd, 6th, 9th and 12th on two sets of K/V (the 6th reads
 # the 3rd, the 12th the 9th), the rest local; the blocks 7 and 8 in the middle loop four times. SwiGLU in the first block and the attention
 # blocks, SwiGLU and SwiMGLU alternate between them. Four streams, `static` mixing, dynamic `mhc` in blocks 1, 5, 9, 12.

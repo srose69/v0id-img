@@ -249,6 +249,7 @@ def main(argv=None):
     parser.add_argument('--max-pixels', type=int, default=1280 * 720, help='a larger picture is made smaller (default 1280 x 720)')
     parser.add_argument('--preview-every', type=int, default=4, help='the default of the estimates shown during the sampling, in steps (0: only the end)')
     parser.add_argument('--vae')
+    parser.add_argument('--radio', help='a hub id or a folder of C-RADIO')
     parser.add_argument('--tiling', action='store_true', help='the VAE works in tiles: large pictures on a small GPU')
     parser.add_argument('--trust-remote-code', action='store_true', help='C-RADIO runs the code of its repository: allow it')
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
@@ -260,7 +261,7 @@ def main(argv=None):
         parser.error('--open needs --web')
 
     session = EditSession.open(args.model, args.device, args.vae, args.trust_remote_code, kernels=not args.no_kernels, tiling=args.tiling,
-                                 fp4=args.fp4, fp4_act=args.fp4_act)
+                                 fp4=args.fp4, fp4_act=args.fp4_act, radio=args.radio)
     server = serve(session, args.host, args.port, args.web, args.api_key, args.cors, args.max_pixels, args.preview_every)
     url = f'http://{args.host}:{server.server_address[1]}/'
     print(f'{session.cfg.name} on {session.device}: {url}' + ('' if args.web else 'api/edit (the page needs --web)'), flush=True)

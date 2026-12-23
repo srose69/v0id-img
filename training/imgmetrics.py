@@ -131,12 +131,12 @@ def _load(files):
 
 
 @torch.no_grad()
-def evaluate(checkpoint, cache, split='val', limit=None, steps=None, device='cpu', vae=None, trust_remote_code=False, seed=0, outer=None, inner=None):
+def evaluate(checkpoint, cache, split='val', limit=None, steps=None, device='cpu', vae=None, trust_remote_code=False, seed=0, outer=None, inner=None, radio=None):
     """-> a report (dict). The checkpoint carries its config and tokenizer; the codec and RADIO come from the config."""
     from .imgcodec import make_codec, make_radio
     device = torch.device(device)
     model, cfg, tokenizer, payload = load_checkpoint(checkpoint, device)
-    codec, radio = make_codec(cfg, vae, device), make_radio(cfg, trust_remote_code, device)
+    codec, radio = make_codec(cfg, vae, device), make_radio(cfg, trust_remote_code, device, radio)
     hasher = P.BankHasher(tokenizer, cfg.bank) if cfg.bank is not None else None
     vhasher = P.VGramHasher(tokenizer, cfg.vbank) if cfg.vbank is not None else None
     files = sorted((Path(cache) / split).glob('*.npz'))[:limit]

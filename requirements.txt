@@ -7,7 +7,7 @@ pyyaml>=6.0.5
 # v0id-img: pillow (pictures), diffusers (the FLUX.2 VAE, and the reference tests), transformers (C-RADIO, the reference tests of Engram), sympy (the reference of Engram)
 pillow>=10
 # optional
-# diffusers>=0.43  transformers  sympy   train.py with the real VAE and RADIO; tests/test_img_reference.py
+# diffusers>=0.43  transformers  timm  sympy   train.py with the real VAE and RADIO (the code of C-RADIO imports timm, and distutils: setuptools on Python 3.12); tests/test_img_reference.py
 # nvfp4effma                    NVFP4 on cards without native FP4 (sm_50 and up): the GEMMs of the experts of an .srs at inference (kept at 4 bits on the card, --fp4 auto),
 #                               pack.py --dtype nvfp4, NVFP4 QAT. Without it the experts run on dense weights. github.com/srose69/nvfp4effma: a wheel is built for one torch and one CUDA
 # mlops-optimizers              --optim adamw on CUDA via mlops, --optim adamwqat (NVFP4 QAT; needs nvfp4effma)

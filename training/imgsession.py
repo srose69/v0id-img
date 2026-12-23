@@ -29,7 +29,7 @@ class EditSession:
         self.lock = threading.Lock()                         # one picture at a time: the GPU and the caches of the model are one
 
     @classmethod
-    def open(cls, path, device=None, vae=None, trust_remote_code=False, kernels=True, tiling=False, fp4='auto', fp4_act='exact'):
+    def open(cls, path, device=None, vae=None, trust_remote_code=False, kernels=True, tiling=False, fp4='auto', fp4_act='exact', radio=None):
         """path: a checkpoint of the trainer or a .srs bundle (pack.py). fp4: 'auto' keeps the NVFP4 weights of the experts of a bundle as NVFP4 on the card (4 bits per
         weight) and runs them on the NVFP4 GEMMs, 'off' decodes them to dense; fp4_act: 'exact' (W4A16, as the QAT of training computes) or 'int8' (W4A8, faster, with the
         noise of int8 activations)."""
@@ -37,7 +37,7 @@ class EditSession:
         fast.FP4, fast.FP4_ACT = fp4, fp4_act
         device = torch.device(device or ('cuda' if torch.cuda.is_available() else 'cpu'))
         model, cfg, tokenizer, meta = load_checkpoint(path, device, kernels=kernels)
-        codec, radio = make_codec(cfg, vae, device, tiling=tiling), make_radio(cfg, trust_remote_code, device)
+        codec, radio = make_codec(cfg, vae, device, tiling=tiling), make_radio(cfg, trust_remote_code, device, radio)
         return cls(model, cfg, codec, radio, tokenizer, device, meta)
 
     @property

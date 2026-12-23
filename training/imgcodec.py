@@ -12,6 +12,7 @@ from torch import nn
 from torch.nn import functional as F
 
 DEFAULT_VAE = 'black-forest-labs/FLUX.2-klein-4B'      # the folder ``vae`` of this repository (diffusers format); the VAE is the same in the FLUX.2 family
+DEFAULT_RADIO = 'nvidia/C-RADIOv4-SO400M'              # a hub id or a folder with the repository (its code is run: read it first)
 
 
 # ------------------------------------------------------------------------------------------------------------------ latents <-> tokens
@@ -144,25 +145,28 @@ class ToyRadio(nn.Module):
         return patches @ self.proj
 
 
-def make_radio(cfg, trust_remote_code=False, device='cpu'):
-    """The feature extractor named by ``cfg.radio`` (None when the config has no radio path)."""
+def make_radio(cfg, trust_remote_code=False, device='cpu', source=None):
+    """The feature extractor named by ``cfg.radio`` (None when the config has no radio path); ``source``: a hub id or a folder of C-RADIO (ignored by the toy one)."""
     if cfg.radio is None:
         return None
     if cfg.radio.name == 'toy':
         return ToyRadio(cfg.radio.dim).to(device)
-    return RadioFeatures(device=device, trust_remote_code=trust_remote_code)
+    return RadioFeatures(source=source or DEFAULT_RADIO, device=device, trust_remote_code=trust_remote_code)
 
 
 class RadioFeatures(nn.Module):
     """C-RADIOv4-SO400M: the input is RGB in [0, 1] with the sides a multiple of 16 (no normalisation, no resize); the output
     ``spatial_features`` [B, T, D] on the same grid as the tokens of the VAE (patch 16). ``summary`` is not used.
     The model code comes from the hub repository (trust_remote_code): the caller decides that, see ``trust_remote_code``."""
-    def __init__(self, source='nvidia/C-RADIOv4-SO400M', device='cpu', dtype=torch.float16, trust_remote_code=False):
+    def __init__(self, source=DEFAULT_RADIO, device='cpu', dtype=torch.float16, trust_remote_code=False):
         super().__init__()
         if not trust_remote_code:
             raise ValueError('C-RADIO runs the code of its repository: pass trust_remote_code=True after reading it')
         from transformers import AutoModel
         self.model = AutoModel.from_pretrained(source, trust_remote_code=True).to(device=device, dtype=dtype).eval().requires_grad_(False)
+        conditioner = getattr(getattr(self.model, 'radio_model', None), 'input_conditioner', None)
+        if conditioner is not None and getattr(conditioner, 'dtype', None) is not None:
+            conditioner.dtype = dtype                       # the conditioner casts its output to the dtype of the checkpoint (float32), not to that of the weights
         self.dtype = dtype
 
     @torch.no_grad()

@@ -83,11 +83,13 @@ P.S: I❤️⭐️
 - Optimizers: AdamW, Muon (hidden matrices) with AdamW for the rest, `adamwqat` (NVFP4 weights trained in place without a master copy, `e4m3` or `ue5m3` scales).
 - Everything in one YAML: the blocks, the loops, the prompt, the bank and a `train:` section; a flag overrides it.
 - A start from the experts of a SwiGLU mixture of experts (DSMoE): the width, the neurons and the output matrix are refitted on the tokens each expert got.
-- Run directory with `best.pt`, `last.pt`, `train.log`, `history.jsonl`, `metrics.json`.
+- Run directory with `best.pt`, `last.pt`, `train.log`, `history.jsonl`, `metrics.json`. `--init` starts from the weights of a checkpoint with a fresh optimizer and schedule; it is a
+  fine-tune, not a resume ([docs/guide.md](docs/guide.md#7-pitfalls)).
 
 **Model file**
 
-- One `.srs` file: config, weights, tokenizer. Weight formats `fp32`, `fp16`, `nvfp4`; the masks are one bit per weight.
+- One `.srs` file: config, weights of the denoiser, tokenizer. Weight formats `fp32`, `fp16`, `nvfp4`; the masks are one bit per weight. The VAE and C-RADIO are not in it: they are loaded separately
+  ([docs/guide.md](docs/guide.md#7-pitfalls)).
 - It loads without PyTorch's training stack, without `mlops` and without a GPU.
 
 **Kernels**
@@ -155,7 +157,8 @@ How the examples are made:
 - **A first stage without a teacher.** `--stage base` trains the identity on any photos before the pairs.
 
 > [!TIP]
-> `--trust-remote-code` lets the code of the C-RADIO repository run (it extracts the features of the source): read it first. Without RADIO use a config with `radio: null`.
+> `--trust-remote-code` lets the code of the C-RADIO repository run (it extracts the features of the source): read it first. It needs `timm` (and `setuptools` on Python 3.12).
+> `--radio DIR` and `--vae DIR` take folders downloaded beforehand. Without RADIO use a config with `radio: null`.
 > For 4-bit weights trained as 4-bit set `optim: adamwqat` in the `train:` section (CUDA, `mlops-optimizers`); the shipped configs of the ladder do.
 > `train.effort_mix` trains with a random number of loops, so that `--effort high` is not an extrapolation.
 > `train.cache_in_ram` keeps the whole cache in memory, `train.prefetch` makes the next batches on the CPU while the card computes.
@@ -186,7 +189,7 @@ The same server is an API without the page. `POST /api/edit` streams JSON lines 
   - residual types, per-layer embeddings, shared K/V between blocks
   - effort levels, from one outer pass to as many as you want to pay for
 - **Exact data.** The teacher is a set of operations, so a target is made, not found; the negation field is built from the grammar.
-- **Ship one file.** `pack.py` writes an `.srs`: config, weights (fp32, fp16 or NVFP4; masks at 1 bit per weight) and tokenizer.
+- **Ship one file.** `pack.py` writes an `.srs`: config, the denoiser's weights (fp32, fp16 or NVFP4; masks at 1 bit per weight) and tokenizer. The frozen VAE and C-RADIO come from the hub or from folders you name.
 - **Kernels fitted to the model.** They are built for the card and the sizes, cached by the text of their sources and compared with PyTorch on every run of the tests.
 - **A page, not a notebook.** `serve.py --web` is one command and one file of HTML; nothing leaves your machine.
 - **Hackable at every level.** A kernel is a small file with its backward next to it in `primitives/cuda/train/`.
@@ -230,9 +233,9 @@ blocks:
 | `v0id-img-test` | 4M | | every feature at toy size, for the tests and smoke runs |
 | `v0id-img-125m-a35m` | 121M | 32M | 8 blocks of width 512, attention in two, 2 streams: for 8 GB |
 | `v0id-img-250m-a60m` | 237M | 57M | 10 blocks of width 768, attention in three blocks on one set of K/V |
-| `v0id-img-500m-a100m` | 508M | 101M | 12 blocks of width 1024, attention in four blocks on two sets of K/V |
-| `v0id-img-1b-a170m` | 1049M | 160M | 14 blocks of width 1280, attention in five blocks, 56 experts per block |
-| `v0id-img-2b5-a250m` | 2569M | 256M | 20 blocks of width 2048 for pictures of 2K: attention in five blocks on three sets of K/V, 96 experts |
+| `v0id-img-500m-a100m` | 509M | 102M | 12 blocks of width 1024, attention in four blocks on two sets of K/V |
+| `v0id-img-1b-a170m` | 1050M | 161M | 14 blocks of width 1280, attention in five blocks, 56 experts per block |
+| `v0id-img-2b5-a250m` | 2570M | 258M | 20 blocks of width 2048 for pictures of 2K: attention in five blocks on three sets of K/V, 96 experts |
 | `v0id-img-ref` | 141M | 40M | the reference: 6 blocks, attention in the 3rd and 6th, SwiGLU experts in blocks 1, 2, 5, 6 and SwiMGLU in 3, 4, inner loop 3 with an SSM state, outer loop 2, bank |
 
 "Active" is what a token meets in one iteration. Each config of the ladder starts with a comment that says where the attention is and why, which blocks are SwiGLU and which

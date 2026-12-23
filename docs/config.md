@@ -196,7 +196,7 @@ each file says why. None of them has been trained; the sizes and the FLOPs are t
 | `v0id-img-test` | 4M | | every feature at toy size (toy VAE, toy RADIO) for the tests and smoke runs |
 | `v0id-img-125m-a35m` | 121M | 32M | 8 blocks of width 512, attention in the 3rd and 6th (shared K/V), 2 streams; for an 8 GB card |
 | `v0id-img-250m-a60m` | 237M | 57M | 10 blocks of width 768, attention in the 4th, 7th, 10th on one set of K/V, 4 streams |
-| `v0id-img-500m-a100m` | 508M | 101M | 12 blocks of width 1024, attention in four blocks on two sets of K/V, 4 streams |
-| `v0id-img-1b-a170m` | 1049M | 160M | 14 blocks of width 1280, attention in five blocks on two sets of K/V, 56 experts per block |
-| `v0id-img-2b5-a250m` | 2569M | 256M | 20 blocks of width 2048 for pictures of 2K (9216 tokens): attention in five blocks on three sets of K/V, 96 experts, 128 candidates of the visual bank per token |
+| `v0id-img-500m-a100m` | 509M | 102M | 12 blocks of width 1024, attention in four blocks on two sets of K/V, 4 streams |
+| `v0id-img-1b-a170m` | 1050M | 161M | 14 blocks of width 1280, attention in five blocks on two sets of K/V, 56 experts per block |
+| `v0id-img-2b5-a250m` | 2570M | 258M | 20 blocks of width 2048 for pictures of 2K (9216 tokens): attention in five blocks on three sets of K/V, 96 experts, 128 candidates of the visual bank per token |
 | `v0id-img-ref` | 141M | 40M | the reference scheme: 6 blocks, attention in the 3rd and 6th, SwiGLU experts in blocks 1, 2, 5, 6 and SwiMGLU in 3, 4, inner loop 3 with an SSM state, outer loop 2, bank |

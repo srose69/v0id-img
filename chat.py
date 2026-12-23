@@ -111,6 +111,7 @@ def main(argv=None, stdin=None, stdout=None):
     parser.add_argument('--steps', type=int)
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--vae')
+    parser.add_argument('--radio', help='a hub id or a folder of C-RADIO')
     parser.add_argument('--tiling', action='store_true')
     parser.add_argument('--trust-remote-code', action='store_true', help='C-RADIO runs the code of its repository: allow it')
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
@@ -121,7 +122,7 @@ def main(argv=None, stdin=None, stdout=None):
     stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
 
     session = EditSession.open(args.model, args.device, args.vae, args.trust_remote_code, kernels=not args.no_kernels, tiling=args.tiling,
-                                 fp4=args.fp4, fp4_act=args.fp4_act)
+                                 fp4=args.fp4, fp4_act=args.fp4_act, radio=args.radio)
     live = stdout.isatty() if hasattr(stdout, 'isatty') else False
 
     def progress(step, steps, picture):

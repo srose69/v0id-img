@@ -86,10 +86,12 @@ too. Validation always runs the configured loops, so its numbers compare between
 
 **From a donor.** `--init-donor` starts the experts from a SwiGLU mixture of experts (DSMoE): the width is cut by PCA, the neurons are chosen by importance, a
 SwiMGLU block gets the columns split between gate and value, and the output matrix is refitted on the tokens each expert got (`model/donor.py`). The donor file holds, per block,
-the weights of its experts and the tokens each expert received; capturing them from a concrete donor is not part of the repository.
+the weights of its experts and the tokens each expert received; capturing them from a concrete donor is not part of the repository. When the width is cut, an expert needs at
+least `dim` tokens for its PCA: one the donor's router sent fewer (the rare ones of a layer) keeps its initial weights, and the report written with the checkpoint counts them as
+`untouched`. Captured from a 768-wide donor (100 photos, 8 noise levels, the unconditional class) for the 512-wide `125m-a35m`, 1 to 7 of the 16 experts of a block were such.
 
 **A run directory** holds `train.log`, `history.jsonl`, `config.json`, `args.json`, `tokenizer.json`, `metrics.json`, `best.pt` (the best validation flow
-loss) and `last.pt` (with the optimizer, to continue with `--init`).
+loss) and `last.pt` (the latest state, the optimizer included; `--init` takes only its weights, see section 7).
 
 **Evaluating.** `--evaluate` edits the validation split and reports the identity gate (PSNR against the VAE round trip), ΔE00 of the colour against the teacher,
 SSIM against the source and the target, controllability (does the command change the result), the held-out combinations of commands, and the routes
@@ -200,9 +202,28 @@ Measured on a GTX 1080 (8 GB, no bf16), reference config, 141M parameters:
 | inference, one step at 1280 × 720 | 853 ms | 511 ms |
 | inference, one step at 512 × 288 | 242 ms | 115 ms |
 
-- The mHC mappings and the merge of its streams, the read of the per-layer embedding and the attention run in PyTorch; the kernels give the branch.
+- In training the mHC mappings and the merge of its streams, the read of the per-layer embedding and the attention run in PyTorch; the kernels give the branch (inference
+  has the mHC and the visual bank inside the generated call of a block, see section 5).
 - The kernels of training compute in float32 (the matrix products follow autocast).
 - The bundle and the server need PyTorch. There is no stand-alone runtime for the image blocks yet.
 - The quality on real data (many photos, trained to convergence) is not measured: what is checked is that the whole path runs on the real VAE and NVFP4 on a
   GTX 1080 and that the model learns on a small set. More loops than trained are an extrapolation of unknown quality unless `effort_mix` was used.
 - FP8 attention (FlashAttention-3), the specialized depthwise kernel and LPIPS in `--evaluate` are not done.
+
+## 7. Pitfalls
+
+Things that work as written and still surprise.
+
+**`--init` is not a resume.** `--init last.pt` (or `best.pt`) loads the **weights** and nothing else. A run started with it makes a fresh optimizer (the moments of Adam or Muon
+are gone although `last.pt` stores them), starts the learning-rate schedule from step 1 (warmup again, the decay over the whole `train.steps`), counts
+`step`, `seen_samples` and the best validation loss from zero, and seeds the shuffle of the data by `train.seed` again, so with the same seed it starts the same order (change the seed
+when you train on the same cache a second time). The weights are loaded with `strict=False`: a key that the config does not have, or that the checkpoint lacks, is skipped
+without an error, so check the config of the new run against `config.json` of the old one. There is no exact resume of a run yet. For a fine-tune (what `--init` is for)
+this behaviour is the useful one: a lower `lr` and a short `warmup` in the new run.
+
+**An `.srs` is the denoiser, not the whole pipeline.** The bundle holds the config, the weights of the trunk, the prefix layers and the banks, and the tokenizer. The VAE
+(FLUX.2, `vae.name: flux2`) and C-RADIO (`radio.name`) are **not** in it: every script loads them separately, from the hub on the first run (the VAE by `--vae`, a hub id or a
+folder; C-RADIO by `--radio`, a hub id or a folder, default `nvidia/C-RADIOv4-SO400M`, which runs code of its repository and needs `--trust-remote-code`, `timm` and, on
+Python 3.12, `setuptools` for the `distutils` that code imports). A machine without network needs both downloaded beforehand, and a
+bundle moved to another machine does not bring them. The weights of the VAE and of C-RADIO are frozen and are not part of any checkpoint, so a model is tied to the exact
+VAE it was trained with: its latents (the BatchNorm statistics included) are what the trunk learned to predict.
