@@ -150,10 +150,12 @@ instead, `--fp4-act int8` trades a little noise for speed). The 2.5B-A250M confi
 ```bash
 pip install -r requirements.txt && python fetch.py train
 C=configs/v0id-img-125m-a35m.yaml            # its train: section names the VAE and C-RADIO folders of fetch.py; set trust_remote_code: true there after reading C-RADIO's code
-python train.py --config $C --build-tokenizer --tokenizer runs/tok/tokenizer.json
-python train.py --config $C --prepare photos/ --cache runs/cache --stage sft --trust-remote-code
-python train.py --config $C --cache runs/cache --tokenizer runs/tok/tokenizer.json --out runs/img
-python train.py --config $C --evaluate runs/img/best.pt --cache runs/cache --out runs/report --trust-remote-code
+python train.py --config $C --split-val photos/ --validation-fraction 0.1          # a tenth of the pictures (chosen by their hash) moves into photos/val/: the validation set
+python train.py --config $C --make-manifest photos/ --out runs/data/sft.jsonl --stage sft --min-side 288      # a hash, a program and prompts per record: no pairs on disk
+python train.py --config $C --build-tokenizer --manifest runs/data/sft.jsonl --tokenizer runs/data/tok.json
+python train.py --config $C --manifest runs/data/sft.jsonl --tokenizer runs/data/tok.json --out runs/img --trust-remote-code
+python train.py --config $C --prepare photos/val --cache runs/val-cache --validation-fraction 1 --stage sft --trust-remote-code      # a cache of the validation photos, for --evaluate
+python train.py --config $C --evaluate runs/img/best.pt --cache runs/val-cache --out runs/report --trust-remote-code
 ```
 
 The paths of the models, of the cache, of the tokenizer and of the run folder can be written in the `train:` section of your YAML (`vae`, `radio`, `trust_remote_code`, `cache`, `tokenizer`,
@@ -171,14 +173,24 @@ python train.py --config $C --cache runs/cache --tokenizer runs/tok/tokenizer.js
 ```
 
 A first run on any photos is the identity (`--stage base`: the source is the target, the command says there is nothing to do); the pairs of the teacher (`--stage sft`) continue
-from it. The stage of a run is that of its cache; `--init` takes the weights of the first run and starts a new optimizer and schedule (it is not a resume):
+from it. The stage of a run is that of its data; `--init` takes the weights of the first run and starts a new optimizer and schedule (it is not a resume). Both stages are streamed the
+same way, from a manifest, and share one vocabulary (trained on the sft manifest, which says more words):
 
 ```bash
-python train.py --config $C --prepare photos/ --cache runs/base --stage base --trust-remote-code
-python train.py --config $C --cache runs/base --tokenizer runs/tok/tokenizer.json --out runs/base-run
-python train.py --config $C --prepare photos/ --cache runs/sft --stage sft --trust-remote-code
-python train.py --config $C --cache runs/sft --tokenizer runs/tok/tokenizer.json --init runs/base-run/best.pt --out runs/sft-run
+python train.py --config $C --split-val photos/ --validation-fraction 0.1
+python train.py --config $C --make-manifest photos/ --out runs/data/base.jsonl --stage base --min-side 288
+python train.py --config $C --make-manifest photos/ --out runs/data/sft.jsonl --stage sft --min-side 288
+python train.py --config $C --build-tokenizer --manifest runs/data/sft.jsonl --tokenizer runs/data/tok.json
+python train.py --config $C --manifest runs/data/base.jsonl --tokenizer runs/data/tok.json --out runs/base-run --trust-remote-code
+python train.py --config $C --manifest runs/data/sft.jsonl --tokenizer runs/data/tok.json --init runs/base-run/best.pt --out runs/sft-run --trust-remote-code
 ```
+
+Nothing is made up front. A manifest holds, per record, the hash of a photo, whether it is validation, the program of the teacher and several phrasings of its command (a hundred photos
+are 320 KB; the pairs would be gigabytes), and the pairs are made while training from a pool of 100 records in memory that slides over the dataset. All of it is a function of the manifest and
+`train.seed`, so a step can be repeated. The photos are any folder of `.png .jpg .jpeg .webp .avif .bmp .tif .tiff` (subfolders are searched; a flat folder with each file named by the
+sha256 of its bytes is the simplest to keep, and two files of the same bytes are one photo); `--split-val` moves the validation share into `photos/val/` and a manifest takes the split from that
+folder; `--min-side` leaves out photos that the crop would have to scale up. The prompts of the presets are written from what each preset does, not from its pictures; the vocabulary is trained
+on them, and `--init` carries a checkpoint made with another vocabulary over by the string of each token. `--prepare` (a cache of pairs on disk) still works, and is what `--evaluate` reads.
 
 A long run goes in the background; the log of a run is `<out>/train.log`. A shell alias for `python` is not seen by `nohup`: give it the interpreter's path.
 
@@ -288,9 +300,10 @@ Every key and constraint: [docs/config.md](docs/config.md). How it works: [docs/
 pip install -r requirements.txt
 python fetch.py train                                     # the VAE and C-RADIO into data/models/, which the configs name; `python fetch.py --check` looks for what is missing
 
-python train.py --config configs/v0id-img-125m-a35m.yaml --build-tokenizer --tokenizer runs/tok/tokenizer.json
-python train.py --config configs/v0id-img-125m-a35m.yaml --prepare photos/ --cache runs/cache --stage sft --trust-remote-code
-python train.py --config configs/v0id-img-125m-a35m.yaml --cache runs/cache --tokenizer runs/tok/tokenizer.json --out runs/img
+python train.py --config configs/v0id-img-125m-a35m.yaml --split-val photos/ --validation-fraction 0.1
+python train.py --config configs/v0id-img-125m-a35m.yaml --make-manifest photos/ --out runs/data/sft.jsonl --stage sft --min-side 288
+python train.py --config configs/v0id-img-125m-a35m.yaml --build-tokenizer --manifest runs/data/sft.jsonl --tokenizer runs/data/tok.json
+python train.py --config configs/v0id-img-125m-a35m.yaml --manifest runs/data/sft.jsonl --tokenizer runs/data/tok.json --out runs/img --trust-remote-code
 
 python pack.py runs/img/best.pt                           # --dtype fp16 | nvfp4 | auto; --no-full leaves the VAE and C-RADIO out
 python edit_img.py runs/img/best.srs in.png out.png --edit "apply vivid" --trust-remote-code
@@ -331,7 +344,8 @@ model/          the trunk: blocks, banks (bank.py, vbank.py), config.py, the ker
                 budget.py (`python -m model.budget`)
 configs/        the YAML of the models: a toy, the reference and the ladder from 125M to 2.5B
 kernels/        the generated kernels of a model with its sizes baked in (infer_*.cu, train_*.cu) and their libraries, one folder per model (v0id-img-ref's is kept)
-training/       img*.py: the prompt, the codecs, flow matching, the losses, the teacher, the data, the bundle, the session, the downloads and the capture of a donor; QAT, optimizers, the log
+training/       img*.py: the prompt, the codecs, flow matching, the losses, the teacher and the texts of its presets, the data (imgdata.py: a cache; imgsft.py: the manifest and the pool that
+                streams it), the bundle, the session, the downloads and the capture of a donor; QAT, optimizers, the log
 requirements*.txt   the libraries: the model and its pipeline; + the capture of a donor; + the tests
 dynamik/        the build of kernels (nvcc, the cache, a file lock) and cuda_img.py, the generator and the loader of the kernels of v0id-img
 primitives/     cuda/img/ and cuda/train/: the kernels of the trunk

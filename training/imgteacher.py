@@ -241,6 +241,86 @@ _RU = {'preset': 'примени {name}', 'then': 'затем', 'blend': 'сме
        'strength': 'сила {p}%'}
 LANGS = {'en': _EN, 'ru': _RU}
 
+# What a person would say for a preset, written from its operations and not from its pictures: three phrasings in English and two in Russian, and a short name of the look
+# for the texts that combine presets. A text says what the look is, not what the numbers are (the numbers are in the program).
+PRESET_TEXTS = {
+    'warm_sunset': {          # warmth +0.6, a little saturation and contrast, a light vignette
+        'en': ['warm golden sunset look', 'make it glow like the golden hour, richer colours and softly darkened corners', 'warmer evening light, slightly punchier, with a gentle vignette'],
+        'ru': ['тёплый закатный вид', 'золотой час: теплее, чуть сочнее, мягкие тёмные края'],
+        'short': {'en': 'warm sunset glow', 'ru': 'тёплый закат'}},
+    'cool_matte': {           # cooler, lifted blacks, a little less saturated
+        'en': ['cool matte look', 'cooler tones with faded, lifted blacks', 'a muted, bluish matte finish, slightly less saturated'],
+        'ru': ['холодный матовый вид', 'приглуши цвета, сделай холоднее, а чёрные матовыми'],
+        'short': {'en': 'cool matte tones', 'ru': 'холодный матовый тон'}},
+    'teal_orange': {          # warm highlights and cool shadows, more contrast, a little more saturation
+        'en': ['cinematic teal and orange', 'warm highlights and cool teal shadows, a bit more contrast', 'movie colour grade: orange lights, teal darks'],
+        'ru': ['кинематографичный бирюзово-оранжевый', 'тёплые света и холодные тени, чуть контрастнее'],
+        'short': {'en': 'teal and orange grade', 'ru': 'бирюзово-оранжевая гамма'}},
+    'bw_contrast': {          # no colour at all, strong contrast
+        'en': ['contrasty black and white', 'turn it into a punchy monochrome', 'black and white with strong contrast'],
+        'ru': ['контрастное чёрно-белое', 'сделай чёрно-белым, с сильным контрастом'],
+        'short': {'en': 'contrasty black and white', 'ru': 'контрастное чёрно-белое'}},
+    'vivid': {                # more saturation and contrast
+        'en': ['vivid colours', 'make it pop: richer colours and more contrast', 'punchy and saturated'],
+        'ru': ['яркие сочные цвета', 'добавь сочности и контраста'],
+        'short': {'en': 'vivid colours', 'ru': 'яркие цвета'}},
+    'film_fade': {            # faded blacks, visible grain, a hint of warmth
+        'en': ['faded vintage film look', 'old film stock: washed-out blacks, visible grain, a hint of warmth', 'retro analog photo feel'],
+        'ru': ['выцветшая плёнка с зерном', 'ретро-плёнка: блёклые тени, зерно, чуть теплее'],
+        'short': {'en': 'faded film', 'ru': 'выцветшая плёнка'}},
+    'dramatic': {             # strong contrast, a heavy vignette, crisp, slightly desaturated
+        'en': ['dramatic moody look', 'high contrast, crisp details and heavy dark corners', 'make it gritty and intense, with slightly muted colours'],
+        'ru': ['драматичный вид', 'резче и контрастнее, сильная виньетка, цвета чуть приглушить'],
+        'short': {'en': 'dramatic contrast', 'ru': 'драматичный контраст'}},
+    'bright_airy': {          # lifted exposure, soft fade, slightly less saturated
+        'en': ['bright and airy', 'lift the exposure for a light, soft, airy feel', 'clean light look with gentle, slightly muted colours'],
+        'ru': ['светлый воздушный вид', 'подними экспозицию, чтобы стало мягче и легче'],
+        'short': {'en': 'bright airy light', 'ru': 'светлый воздушный тон'}},
+}
+def _extras(t, program):
+    return [t[op.name].format(v=op.value, hex=op.hex) for op in program.ops]
+
+
+def _edit_texts(program):
+    """-> [(language, the command)]: how a program is said, several ways. The identity: the four phrases; a preset alone: its five texts; a preset with operations: three of its
+    texts and the operations after them; two presets: the numbers and two natural phrasings; operations alone: one text per language."""
+    en, ru = LANGS['en'], LANGS['ru']
+    if program.identity:
+        return [('en', p) for p in en['identity']] + [('ru', p) for p in ru['identity']]
+    names = list(program.presets)
+    then = lambda lang: ', ' + LANGS[lang]['then'] + ' '
+    if len(names) == 2:
+        a, b, w = names[0], names[1], program.blend
+        shorts = {lang: [PRESET_TEXTS[n]['short'][lang] for n in names] for lang in ('en', 'ru')}
+        pct = round(100 * w)
+        if w <= 0.35:
+            natural_en = f'{shorts["en"][0]} with a hint of {shorts["en"][1]}'
+        elif w >= 0.65:
+            natural_en = f'{shorts["en"][1]} with a hint of {shorts["en"][0]}'
+        else:
+            natural_en = f'half {shorts["en"][0]}, half {shorts["en"][1]}'
+        base = [('en', en['blend'].format(a=a, b=b, w=f'{w:.2f}')), ('en', natural_en),
+                ('ru', f'смесь: {shorts["ru"][0]} и {shorts["ru"][1]}, доля второго {pct}%')]
+        return [(lang, then(lang).join([text] + _extras(LANGS[lang], program))) for lang, text in base]
+    if names:
+        texts = PRESET_TEXTS[names[0]]
+        if not program.ops:
+            return [('en', t) for t in texts['en']] + [('ru', t) for t in texts['ru']]
+        chosen = [('en', texts['en'][0]), ('en', texts['en'][1]), ('ru', texts['ru'][0])]
+        return [(lang, then(lang).join([text] + _extras(LANGS[lang], program))) for lang, text in chosen]
+    return [(lang, then(lang).join(_extras(LANGS[lang], program))) for lang in ('en', 'ru')]
+
+
+def variants(program):
+    """-> the prompts of a program, each a dict of the fields ``edit`` / ``not`` / ``note`` in one language: 5 for a preset, 4 for the identity, 3 for the rest of the
+    programs with a preset, 2 for operations alone. The negation and the strength are said in the language of the command."""
+    out = []
+    for lang, edit in _edit_texts(program):
+        t = LANGS[lang]
+        out.append({'edit': edit, 'not': ', '.join(t['not'][c] for c in program.exclude),
+                    'note': t['strength'].format(p=round(100 * program.strength)) if program.strength < 1.0 else ''})
+    return out
+
 
 def render(program, lang='en', variant=0):
     """-> {'edit': ..., 'not': ..., 'note': ...}: the fields of the prompt for the program (empty strings when there is nothing to say)."""

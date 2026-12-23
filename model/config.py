@@ -676,8 +676,9 @@ TRAIN_DEFAULTS = {
     'checkpoint': 'block', 'kernels': True, 'effort_mix': None, 'vbank_fit': 256, 'cache_in_ram': False, 'prefetch': 10, 'validation_fraction': 0.02, 'eval_every': 500, 'eval_examples': 64, 'patience': 8, 'log_every': 25, 'seed': 42,
     'threads': 2,
     'vae': None, 'radio': None, 'trust_remote_code': False, 'cache': None, 'tokenizer': None, 'out': None,
+    'manifest': None, 'photos': None, 'pool': 100, 'rotate': 1,
 }
-PATH_KEYS = ('vae', 'radio', 'cache', 'tokenizer', 'out')
+PATH_KEYS = ('vae', 'radio', 'cache', 'tokenizer', 'out', 'manifest', 'photos')
 
 
 def _merge(defaults, given, where):
@@ -721,7 +722,7 @@ def train_section(source):
     crop = section['crop']
     if not (isinstance(crop, (list, tuple)) and len(crop) == 2 and all(isinstance(v, int) and v >= 16 and v % 16 == 0 for v in crop)):
         raise ValueError('train.crop must be [width, height] in pixels, both a multiple of 16')
-    for key in ('steps', 'batch_size', 'grad_accum', 'eval_every', 'log_every', 'vbank_fit'):
+    for key in ('steps', 'batch_size', 'grad_accum', 'eval_every', 'log_every', 'vbank_fit', 'pool', 'rotate'):
         _positive(section[key], f'train.{key}')
     if not 0 <= section['warmup'] < section['steps']:
         raise ValueError('train.warmup must satisfy 0 <= warmup < steps')

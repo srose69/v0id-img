@@ -18,7 +18,7 @@ from . import imgprompt as P
 from . import imgteacher as T
 from .imgloss import soft_stats
 
-IMAGE_SUFFIXES = ('.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tif', '.tiff')
+IMAGE_SUFFIXES = ('.png', '.jpg', '.jpeg', '.webp', '.avif', '.bmp', '.tif', '.tiff')
 
 
 def list_images(folder):

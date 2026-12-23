@@ -4,6 +4,9 @@
   python train.py --config C.yaml --prepare PHOTOS --cache CACHE [--stage base|sft]         latents, features, statistics and targets of the photos
   python train.py --config C.yaml --cache CACHE --tokenizer DIR/tokenizer.json              train (stage and the rest come from the `train:` section)
   python train.py --config C.yaml --evaluate RUN/best.pt --cache CACHE --out REPORT         colour, content, identity gate, commands, routes
+  python train.py --config C.yaml --split-val PHOTOS [--validation-fraction 0.1]            move that share of the pictures (by hash) into PHOTOS/val/: the validation set
+  python train.py --config C.yaml --make-manifest PHOTOS --out M.jsonl --stage base|sft     the data without pairs: a hash, a program and prompts per record (training/imgsft.py)
+  python train.py --config C.yaml --manifest M.jsonl --tokenizer T [--init CKPT]            train from a manifest: the pairs are made from a pool in memory that slides over the records
   python train.py --config C.yaml --capture-donor DONOR_DIR --images PHOTOS --out donor.pt  the experts of a DSMoE donor and the tokens they got (training/imgcapture.py)
   python train.py --config C.yaml --init-donor donor.pt --tokenizer T --out init.pt         experts from a SwiGLU donor (model/donor.py)
 
@@ -31,6 +34,7 @@ from . import data as D
 from . import imgdata as ID
 from . import imgflow as FL
 from . import imgprompt as P
+from . import imgsft as SFT
 from . import imgteacher as T
 from .imgcodec import make_codec, make_radio
 from .imgloss import compute_losses
@@ -40,13 +44,15 @@ from .optim import build_optimizer
 
 FLAGS = (('stage', str), ('optim', str), ('steps', int), ('warmup', int), ('batch_size', int), ('grad_accum', int), ('lr', float), ('muon_lr', float),
          ('weight_decay', float), ('clip', float), ('checkpoint', str), ('kernels', bool), ('validation_fraction', float), ('eval_every', int), ('eval_examples', int),
-         ('patience', int), ('log_every', int), ('seed', int), ('threads', int))
+         ('patience', int), ('log_every', int), ('seed', int), ('threads', int), ('pool', int), ('rotate', int))
 
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     what = p.add_mutually_exclusive_group()
     what.add_argument('--prepare', type=Path, metavar='PHOTOS', help='write the cache of a folder of photos')
+    what.add_argument('--make-manifest', type=Path, metavar='PHOTOS', help='write the manifest of the stream (to --out): per photo its hash, the programs and their prompts; no pairs. The photos of PHOTOS/val/ are validation')
+    what.add_argument('--split-val', type=Path, metavar='PHOTOS', help='move --validation-fraction of the pictures of PHOTOS (chosen by their hash) into PHOTOS/val/')
     what.add_argument('--build-tokenizer', action='store_true', help='train the vocabulary and write it to --tokenizer')
     what.add_argument('--evaluate', type=Path, metavar='CKPT', help='measure a checkpoint on a split of --cache; the report goes to --out')
     what.add_argument('--init-donor', type=Path, metavar='DONOR.pt', help='write a checkpoint whose experts come from a donor (to --out)')
@@ -61,6 +67,10 @@ def parse_args(argv=None):
     p.add_argument('--radio', help='a hub id or a folder of C-RADIO (default nvidia/C-RADIOv4-SO400M; ignored by the toy extractor)')
     p.add_argument('--trust-remote-code', action=argparse.BooleanOptionalAction, help='C-RADIO runs the code of its repository: allow it')
     p.add_argument('--log-json', action='store_true')
+    p.add_argument('--manifest', type=Path, help='train from a manifest (--make-manifest): the pairs are made from a pool in memory, nothing is cached; with --build-tokenizer: its prompts join the corpus')
+    p.add_argument('--photos', type=Path, help='the folder of the photos of the manifest when it is not where the manifest says')
+    p.add_argument('--engine', choices=('lab', 'imagemagick'), default='lab', help='--make-manifest: lab, the exact teacher (all programs), or imagemagick (only the programs it has a command for)')
+    p.add_argument('--min-side', type=int, default=0, help='--make-manifest: leave out the photos whose shorter side is under this many pixels (288 is the height of the crop)')
     for name, kind in FLAGS:
         if kind is bool:
             p.add_argument('--' + name.replace('_', '-'), action=argparse.BooleanOptionalAction)
@@ -91,18 +101,18 @@ def parse_args(argv=None):
     cap.add_argument('--per-expert', type=int, default=4000, help='the most rows kept for a routed expert (the shared one keeps four times as many)')
     section = train_section(p.parse_known_args(argv)[0].config)
     p.set_defaults(**{key: section[key] for key, _ in FLAGS}, qat_scale=section['qat_scale'], crop=section['crop'], trust_remote_code=section['trust_remote_code'],
-                   **{key: section[key] for key in ('vae', 'radio', 'cache', 'tokenizer') if section[key] is not None})
+                   **{key: section[key] for key in ('vae', 'radio', 'cache', 'tokenizer', 'manifest', 'photos') if section[key] is not None})
     args = p.parse_args(argv)
     args.section = section
-    if args.out is None and not (args.prepare or args.build_tokenizer or args.evaluate or args.init_donor or args.capture_donor):
+    if args.out is None and not (args.prepare or args.make_manifest or args.split_val or args.build_tokenizer or args.evaluate or args.init_donor or args.capture_donor):
         args.out = Path(section['out']) if section['out'] is not None else None            # the run folder; in the other modes --out is a file or a report, which a section does not name
-    if min(args.steps, args.batch_size, args.grad_accum, args.eval_every, args.log_every, args.threads) < 1 or not 0 <= args.warmup < args.steps \
+    if min(args.steps, args.batch_size, args.grad_accum, args.eval_every, args.log_every, args.threads, args.pool, args.rotate) < 1 or not 0 <= args.warmup < args.steps \
             or args.patience < 0 or args.eval_examples < 0:
         p.error('invalid training settings; require 0 <= warmup < steps and positive sizes')
-    args.mode = 'prepare' if args.prepare else 'build-tokenizer' if args.build_tokenizer else 'evaluate' if args.evaluate else \
-        'init-donor' if args.init_donor else 'capture-donor' if args.capture_donor else 'train'
-    need = {'prepare': ('cache',), 'build-tokenizer': ('tokenizer',), 'evaluate': ('cache', 'out'), 'init-donor': ('tokenizer', 'out'),
-            'capture-donor': ('images', 'out'), 'train': ('cache', 'tokenizer')}[args.mode]
+    args.mode = 'prepare' if args.prepare else 'make-manifest' if args.make_manifest else 'split-val' if args.split_val else 'build-tokenizer' if args.build_tokenizer else \
+        'evaluate' if args.evaluate else 'init-donor' if args.init_donor else 'capture-donor' if args.capture_donor else 'train'
+    need = {'prepare': ('cache',), 'make-manifest': ('out',), 'split-val': (), 'build-tokenizer': ('tokenizer',), 'evaluate': ('cache', 'out'), 'init-donor': ('tokenizer', 'out'),
+            'capture-donor': ('images', 'out'), 'train': ('tokenizer',) if args.manifest else ('cache', 'tokenizer')}[args.mode]
     missing = [name for name in need if getattr(args, name) is None]
     if missing:
         p.error(f'--{args.mode} needs ' + ', '.join('--' + m for m in missing))
@@ -130,14 +140,35 @@ def synthesize_texts(count, seed):
     return texts
 
 
+def manifest_texts(path):
+    """Every text the prompts of a manifest say: the vocabulary is trained on them, so the words of the presets are not spelled out letter by letter."""
+    _, records = SFT.read_manifest(path)
+    return sorted({text for record in records for prompt in record['prompts'] for text in prompt.values() if text})
+
+
 def build_tokenizer(args, cfg):
     texts = synthesize_texts(args.synthetic, args.seed)
     for path in args.texts or []:
         texts.extend(line.strip() for line in path.read_text(encoding='utf-8').splitlines() if line.strip())
+    if args.manifest:
+        texts.extend(manifest_texts(args.manifest))
     tokenizer = D.train_tokenizer(texts, args.vocab_size or cfg.vocab_size)
     args.tokenizer.parent.mkdir(parents=True, exist_ok=True)
     tokenizer.save(str(args.tokenizer))
     print(f'{args.tokenizer}: {tokenizer.get_vocab_size()} tokens from {len(texts)} texts')
+
+
+def make_manifest(args, cfg, section):
+    """The manifest of the sft stream (training/imgsft.py): per photo its hash, the programs of the teacher and their prompts; the pictures are made when training needs them."""
+    captions = json.loads(args.captions.read_text(encoding='utf-8')) if args.captions else None
+    SFT.make_manifest(args.make_manifest, args.out, stage=section['stage'], per_source=args.per_source, seed=section['seed'], empty_rate=section['empty_rate'],
+                      captions=captions, engine=args.engine, min_side=args.min_side, validation_fraction=section['validation_fraction'])
+
+
+def split_val(args, cfg, section):
+    """Puts a share of the pictures (``--validation-fraction``, chosen by the hash of each) into ``PHOTOS/val/``: that folder is the validation set of the manifests made from PHOTOS."""
+    moved, total = SFT.split_photos(args.split_val, section['validation_fraction'])
+    print(f'{args.split_val}: {moved} pictures moved into {SFT.VAL_FOLDER}/, {total} there now')
 
 
 def prepare_cache(args, cfg, section):
@@ -227,7 +258,52 @@ def training_loader(dataset, section, device):
 def fit_visual_bank(model, dataset, samples):
     """The principal components of the latents of the source of the first ``samples`` samples of the training split: the codes of the visual bank."""
     count = min(samples, len(dataset))
-    model.vbank.fit(torch.cat([dataset[i]['z_x'].reshape(-1, model.vbank.channels) for i in range(count)]))
+    latents = dataset.latents(count) if hasattr(dataset, 'latents') else [dataset[i]['z_x'] for i in range(count)]
+    model.vbank.fit(torch.cat([z.reshape(-1, model.vbank.channels) for z in latents]))
+
+
+def open_manifest(args, cfg, section, tokenizer, hasher, vhasher, device):
+    """The data of a run from a manifest: the codec and C-RADIO that make the pictures of the pool, the stream of batches and the fixed validation set.
+    -> codec, meta (stage, grid, radio_dim), stream, validation."""
+    codec = make_codec(cfg, args.vae, device)
+    radio = make_radio(cfg, args.trust_remote_code, device, args.radio)
+    header = SFT.read_manifest(args.manifest)[0]
+    crop = section['crop']
+    grid = codec.grid_of(crop[1], crop[0])
+    radio_dim = None
+    if radio is not None:
+        with torch.no_grad():
+            radio_dim = radio(torch.zeros(1, 3, 32, 32, device=device)).shape[-1]
+    builder = SFT.Builder(cfg, tokenizer, hasher, vhasher, codec, radio, crop, device, engine=header['engine'], empty_scene=section['empty_rate']['scene'])
+    stream = SFT.SftStream(args.manifest, builder, section['validation_fraction'], section['pool'], section['rotate'], section['batch_size'], section['seed'], args.photos)
+    return codec, {'stage': header['stage'], 'grid': list(grid), 'radio_dim': radio_dim}, stream, stream.validation(section['eval_examples'])
+
+
+VOCAB_TABLES = ('embedding.weight', 'text_ple.token_table.weight')
+
+
+def remap_vocab(init, tokenizer, model):
+    """A checkpoint made with another vocabulary: the rows of its token tables follow the strings of the tokens. A token that the new vocabulary has keeps the row it had; the
+    others start as the model made them. The weights that hash the ids of tokens (the banks) are not moved: their slots follow the new ids."""
+    old_json = init.get('tokenizer_json')
+    if not old_json:
+        return
+    old, new = Tokenizer.from_str(old_json).get_vocab(), tokenizer.get_vocab()
+    if old == new:
+        return
+    fresh = model.state_dict()
+    kept = 0
+    for key in VOCAB_TABLES:
+        table = init['state'].get(key)
+        if table is None or key not in fresh:
+            continue
+        rows = fresh[key].clone().to(table.dtype)
+        for token, index in new.items():
+            if token in old and old[token] < len(table):
+                rows[index] = table[old[token]]
+                kept += 1
+        init['state'][key] = rows
+    print(f'the vocabulary of the checkpoint ({len(old)} tokens) is not the one of the run ({len(new)}): {kept // max(1, len(VOCAB_TABLES))} rows of the token tables carried over by the token string')
 
 
 def load_init(path):
@@ -247,19 +323,24 @@ def train(args, cfg, section):
         torch.cuda.set_device(device if device.index is not None else torch.cuda.current_device())
     tokenizer = Tokenizer.from_file(str(args.tokenizer))
     cfg = load_config(args.config, vocab_size=tokenizer.get_vocab_size())
-    meta = json.loads((args.cache / 'meta.json').read_text())
-    section = {**section, 'stage': meta['stage']}                        # the stage of the run is that of the data it trains on
-    grid = tuple(meta['grid'])
     hasher = P.BankHasher(tokenizer, cfg.bank) if cfg.bank is not None else None
     vhasher = P.VGramHasher(tokenizer, cfg.vbank) if cfg.vbank is not None else None
-    train_set = ID.CacheDataset(args.cache, 'train', cfg, tokenizer, hasher, section['empty_rate'], train=True, seed=section['seed'], vhasher=vhasher,
-                                in_ram=section['cache_in_ram'])
-    validation = ID.CacheDataset(args.cache, 'val', cfg, tokenizer, hasher, vhasher=vhasher, in_ram=section['cache_in_ram'])
-    if not len(train_set):
-        raise SystemExit(f'{args.cache}/train is empty: run --prepare first')
-    if not len(validation):
-        raise SystemExit(f'{args.cache}/val is empty: raise validation_fraction and run --prepare again')
-    loader = training_loader(train_set, section, device)
+    codec = None
+    if args.manifest:                                                    # the pairs are made from a pool in memory: nothing was prepared
+        codec, meta, train_set, validation = open_manifest(args, cfg, section, tokenizer, hasher, vhasher, device)
+        loader, source = train_set, args.manifest
+    else:
+        meta = json.loads((args.cache / 'meta.json').read_text())
+        train_set = ID.CacheDataset(args.cache, 'train', cfg, tokenizer, hasher, section['empty_rate'], train=True, seed=section['seed'], vhasher=vhasher,
+                                    in_ram=section['cache_in_ram'])
+        validation = ID.CacheDataset(args.cache, 'val', cfg, tokenizer, hasher, vhasher=vhasher, in_ram=section['cache_in_ram'])
+        if not len(train_set):
+            raise SystemExit(f'{args.cache}/train is empty: run --prepare first')
+        if not len(validation):
+            raise SystemExit(f'{args.cache}/val is empty: raise validation_fraction and run --prepare again')
+        loader, source = training_loader(train_set, section, device), args.cache
+    section = {**section, 'stage': meta['stage']}                        # the stage of the run is that of the data it trains on
+    grid = tuple(meta['grid'])
 
     output = args.out or Path('runs') / f"img-{section['stage']}-{cfg.name}-{datetime.now():%Y%m%d-%H%M%S}"
     output.mkdir(parents=True, exist_ok=False)
@@ -277,6 +358,7 @@ def train(args, cfg, section):
     if converted and not qat:
         raise ValueError('the init checkpoint holds NVFP4 weights; train it with --optim adamwqat')
     if init is not None:
+        remap_vocab(init, tokenizer, model)
         load_weights(model, init['state'], device, strict=False)           # converts the model first when the checkpoint is NVFP4
     if model.vbank is not None and not bool(model.vbank.fitted):
         fit_visual_bank(model, train_set, section['vbank_fit'])
@@ -287,7 +369,7 @@ def train(args, cfg, section):
     model.set_checkpointing(section['checkpoint'] == 'block')
     if section['kernels'] and device.type == 'cuda':
         model.enable_kernels(inference=False)                  # the weights change at every step: no dense caches of the inference path
-    codec = make_codec(cfg, args.vae, device)
+    codec = codec if codec is not None else make_codec(cfg, args.vae, device)
     if section['checkpoint'] == 'block':
         codec.enable_checkpointing()                           # the decoder of the colour loss runs backward one block at a time
     optimizer = build_optimizer(model, section['optim'], device, section['lr'], section['weight_decay'], muon_lr=section['muon_lr'])
@@ -296,7 +378,7 @@ def train(args, cfg, section):
     started = time.monotonic()
     log('start', stage=section['stage'], model=cfg.name, parameters=model.parameter_count(), device=str(device), optimizer=section['optim'], qat=qat,
         steps=section['steps'], batch_size=section['batch_size'], grad_accum=section['grad_accum'], lr=section['lr'], warmup=section['warmup'],
-        patience=section['patience'], data={'train': f'{len(train_set)} samples of {args.cache}, grid {grid[0]}x{grid[1]}', 'validation': f'{len(validation)} samples'},
+        patience=section['patience'], data={'train': f'{len(train_set)} {"records" if args.manifest else "samples"} of {source}, grid {grid[0]}x{grid[1]}', 'validation': f'{len(validation)} samples'},
         output=str(output), init=str(args.init) if args.init else None)
 
     best_loss, best_step, stale, step, samples, seen = None, 0, 0, 0, 0, 0
@@ -381,6 +463,8 @@ def train(args, cfg, section):
                'seconds': time.monotonic() - started}
     (output / 'metrics.json').write_text(json.dumps(summary, indent=1) + '\n')
     log('finished', **summary)
+    if hasattr(loader, 'close'):
+        loader.close()                                         # the thread that makes the entries of the pool
 
 
 # ------------------------------------------------------------------------------------------------------------------ the other modes
@@ -424,7 +508,8 @@ def capture_donor(args, cfg):
 def main(argv=None):
     args = parse_args(argv)
     cfg, section = load_config(args.config), settings(args)
-    {'prepare': lambda: prepare_cache(args, cfg, section), 'build-tokenizer': lambda: build_tokenizer(args, cfg), 'evaluate': lambda: evaluate_checkpoint(args),
+    {'prepare': lambda: prepare_cache(args, cfg, section), 'make-manifest': lambda: make_manifest(args, cfg, section), 'split-val': lambda: split_val(args, cfg, section),
+     'build-tokenizer': lambda: build_tokenizer(args, cfg), 'evaluate': lambda: evaluate_checkpoint(args),
      'init-donor': lambda: init_from_donor(args), 'capture-donor': lambda: capture_donor(args, cfg), 'train': lambda: train(args, cfg, section)}[args.mode]()
 
 

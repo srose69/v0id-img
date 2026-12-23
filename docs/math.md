@@ -481,3 +481,26 @@ The buffers that grow with `N` at 2K, float32 (*estimates*): the state `[N, S, d
 800 MB; the rows of the visual candidates 300 MB (not made any more, §6.5); the scores of the text bank `[N, C]` up to 90 MB; in PyTorch the read of the per-layer embedding and the mixing of the streams make
 temporaries of the size of the state, which is why those read the tokens in pieces (2048) and add in place. *Measured* on the 2.5B ladder model at 9216 tokens: 1.83 GiB of dense weights and 1.2 GiB of
 NVFP4 weights on the card, PyTorch peak 4.02 GiB, a pass 18.1 s (W4A16) and 15.3 s (W4A8); the GEMMs of the experts are a much smaller part of the time than at 576 tokens, and the rest has not been profiled.
+
+## 15. The stream of training samples
+
+The data of a run is a list of records `R = (r_1 … r_n)` of the training photos (a record is a photo, a program of the teacher and its phrasings; the combinations held out for the composition
+test are not in it) and a seed `σ`. Nothing else is stored, and every quantity below is a function of `(R, σ)`.
+
+**Order.** The sources (distinct photos) are ordered by their hash. In epoch `e` they are permuted by `rng(σ, 1, e)`, and the records of each source follow it in the order of the manifest, which
+gives the sequence `π_e` of the `n` records. The infinite order puts epoch after epoch: the record at position `p` is `π_{⌊p/n⌋}[p mod n]`.
+
+**Window.** With a pool of `K` records and a rotation `ρ`, batch `s` (0-based) sees the positions `W_s = [ρ s, ρ s + K)`: `ρ` records are replaced per batch. A batch of `B` samples takes
+`B` distinct positions of `W_s` drawn by `rng(σ, 2, s)`, and for each a seed from the same generator, which decides the phrasing of the command (one of the 2 to 5 the record has) and whether the
+caption is dropped (with probability `empty_rate.scene`). A record stays in the window `K/ρ` batches, so it is drawn `B/ρ` times on average (2 for `B = 2, ρ = 1`), and `ρ/B` records are made per
+sample drawn; `ρ > B` makes records that are never drawn. A run from batch `s_0` needs only the entries of `W_{s_0}`: the batches before it are not made.
+
+**What a record costs.** The entry holds the latents of the source and of the target (`2 · 576 · 128` half numbers: 0.28 MiB at 512 × 288), the target picture (`288 · 512 · 3` bytes, 0.42 MiB, the
+colour loss compares against it), and the statistics, and shares the C-RADIO features of its source (`576 · 1152` half numbers, 1.27 MiB), which the records of one source (together in the
+order) reuse. *Estimate*, `K = 100` over about 22 sources: 100 MiB. *Measured*: a pool of 100 fills in about a minute on a GTX 1080 (C-RADIO and one VAE pass per source, the teacher and one VAE
+pass per record), and with `ρ = 4, B = 2` the steps ran at 0.34 to 0.48 images a second against about 0.6 with a cache, the build taking its share of the card. *Estimate* (arithmetic, not measured):
+`ρ = 1` makes four times fewer records per sample drawn than `ρ = 4`, and the slowdown should shrink with them.
+
+**Determinism.** The order, `W_s`, the draw and the phrasing are the arithmetic above; the picture of a record is the exact teacher on the 8-bit crop of the photo (numpy, no random state but the
+seed of the grain that the program carries), encoded by the frozen VAE and C-RADIO. The batches are therefore the same at every run on the same photos up to the nondeterminism of the card's
+convolutions (the latents differ in the last bits); the hash of a photo is checked when it is read, so a changed file stops the run instead of changing the data.

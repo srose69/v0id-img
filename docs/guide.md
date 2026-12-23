@@ -55,24 +55,58 @@ reads the K/V of an earlier one). All of them are keys in the YAML.
 
 ```bash
 C=configs/v0id-img-125m-a35m.yaml
-python train.py --config $C --build-tokenizer --tokenizer runs/tok/tokenizer.json        # the vocabulary, with the special tokens of the prompt
-python train.py --config $C --prepare photos/ --cache runs/cache --stage sft --trust-remote-code     # latents, features, statistics, targets
-python train.py --config $C --cache runs/cache --tokenizer runs/tok/tokenizer.json --out runs/img
-python train.py --config $C --evaluate runs/img/best.pt --cache runs/cache --out runs/report --trust-remote-code
+python train.py --config $C --split-val photos/ --validation-fraction 0.1                    # a tenth of the pictures, by hash, into photos/val/: the validation set
+python train.py --config $C --make-manifest photos/ --out runs/data/sft.jsonl --stage sft --min-side 288      # a hash, a program and prompts per record; no pairs on disk
+python train.py --config $C --build-tokenizer --manifest runs/data/sft.jsonl --tokenizer runs/data/tok.json   # the vocabulary: the special tokens, the templated texts, the prompts
+python train.py --config $C --manifest runs/data/sft.jsonl --tokenizer runs/data/tok.json --out runs/img --trust-remote-code
+python train.py --config $C --prepare photos/val --cache runs/val-cache --validation-fraction 1 --stage sft --trust-remote-code    # a cache of the validation photos: what --evaluate reads
+python train.py --config $C --evaluate runs/img/best.pt --cache runs/val-cache --out runs/report --trust-remote-code
 ```
+
+The first stage is streamed the same way: `--make-manifest ... --stage base` writes one identity record per photo (four phrasings of "leave it as it is"), and a run on it is the pretraining.
+Both stages can share the vocabulary of the sft manifest, so `--init <base run>/best.pt` needs no change of the token tables. The older path, `--prepare PHOTOS --cache DIR`, writes the pairs
+to a cache on disk (about 1.3 to 2.5 MB a sample) and trains from `--cache`; it still works and `--evaluate` reads it.
 
 The `train:` section of the YAML can name the VAE, C-RADIO, the cache, the tokenizer and the run folder (`vae`, `radio`, `trust_remote_code`, `cache`, `tokenizer`, `out`, section "train" of
 [config.md](config.md)); with them written the commands shrink to `python train.py --config $C --prepare photos/` and `python train.py --config $C`. `--trust-remote-code` is what
 `trust_remote_code: true` does: C-RADIO's code runs only with it. The two stages chain through `--init` (below): `--stage base` first, then `--stage sft` with `--init <base run>/best.pt`.
 
 **Two stages.** `base`: the source is the target and the command says there is nothing to do, any photos, no teacher. `sft`: pairs `(x, command, y)` made by
-the teacher: operations on Lab (exposure, tone, colour, saturation, vignette, grain, sharpness, presets), run by ImageMagick, so the target is exact. The
-commands are rendered in two languages from a grammar, with a strength, and with a negation that is built, not sampled: the component it names is fixed to
-the source's value when the target is made, and every source meets pairs with the same command and different negations, so the model cannot ignore the field.
+the teacher: operations on Lab (exposure, tone, colour, saturation, vignette, grain, sharpness, presets), run by the exact teacher (`engine: lab`, numpy, deterministic), so the
+target is exact. ImageMagick (`engine: imagemagick`) has a command for three of the twelve operations (saturation, contrast, exposure), so only the programs made of them can use
+it, and its picture is not the exact one. The commands are said in two languages, with a strength, and with a negation that is built, not sampled: the component it names is
+fixed to the source's value when the target is made, and every source meets pairs with the same command and different negations, so the model cannot ignore the field.
 
-**What is cached** per sample: the latents of the source and the target (fp16), the features of C-RADIO, the statistics and their quantized tokens, the
+**The sft data without pairs on disk.** `--make-manifest PHOTOS --out M.jsonl` writes a manifest (`training/imgsft.py`) and nothing else: one line per record with the sha256 of
+the source photo, the program of the teacher (the preset with its operations, the strength, the protected components, the seed of the grain) and its prompts, and beside it
+`M.sources.json`, which says where the photo of every hash is. 100 photos are about 480 records and 320 KB, where the pairs would be gigabytes. A record also says which split its photo
+is in: the photos in the folder `val/` of the photo folder are validation (`--split-val PHOTOS` puts `--validation-fraction` of the pictures there, chosen by the hash of each, the same
+photos on every run, and moves nothing back and forth on a second run); a folder without `val/` is split by that hash at the manifest, so a manifest does not depend on a train setting. The pairs are made while training:
+a pool of `train.pool` records (100) is held in memory (the source cut to the crop, the teacher's result, the latents of both, the features of C-RADIO, the statistics) and slides over
+the records, `train.rotate` of them replaced per batch (a record is drawn `batch_size / rotate` times before it leaves the window: twice by default, `rotate: 1` with a batch of 2; a
+larger `rotate` builds records that are never drawn), so the whole dataset passes through a small amount of memory. All of it is a function of the manifest and of `train.seed`: the order of
+the records (the sources shuffled every epoch, the records of a source together), the window of the pool at a batch, which records a batch takes, which phrasing of the command each takes
+and whether its caption is dropped. The same manifest, photos and seed give the same batches at every step, so a run can be repeated or started from the middle of the stream without
+storing anything; the photo is checked against its hash when it is read. The validation set is the fixed records of the validation photos (the first phrasing, no dropout), made once.
+The photos are found in the folder and its subfolders (`.png .jpg .jpeg .webp .avif .bmp .tif .tiff`); two files with the same bytes are one source, and `--min-side` leaves out the photos
+that the crop would have to scale up (a folder named flat, each file by the sha256 of its bytes, is the simplest to keep).
+
+**The prompts of a preset** are written from its operations and not from its pictures (`PRESET_TEXTS` in `training/imgteacher.py`): three phrasings in English and two in Russian that say
+what the look is (a warm golden sunset, cool matte tones, contrasty black and white), no numbers; a preset with extra operations is said in three of them with the operations after it; a
+blend in three (the numbers and two natural ones); the identity in four. A manifest carries them all, and the vocabulary has to know the words: `--build-tokenizer --manifest M.jsonl` trains it on
+the prompts of the manifest as well (the prompts of a hundred photos take 9 tokens on average, against 20 with a vocabulary of the templated texts only, which spells the words out and
+does not fit the 48 tokens of the field for the longest). A checkpoint made with another vocabulary is carried over by the string of each token (`--init` does it, the token tables only: the
+slots of the banks follow the new ids).
+
+```bash
+python train.py --config $C --make-manifest photos/ --out runs/sft/manifest.jsonl --stage sft [--engine imagemagick] [--captions captions.json] [--min-side 288]
+python train.py --config $C --build-tokenizer --manifest runs/sft/manifest.jsonl --tokenizer runs/sft/tok.json
+python train.py --config $C --manifest runs/sft/manifest.jsonl --tokenizer runs/sft/tok.json --init runs/base/best.pt --out runs/sft/run
+```
+
+**What is cached** (the `--prepare` path, a cache on disk) per sample: the latents of the source and the target (fp16), the features of C-RADIO, the statistics and their quantized tokens, the
 statistics of the target, the target picture crop, the texts of the fields. The ids of the prompt and the slots of the bank are built when a sample is read,
-because the share of empty scene fields changes during training.
+because the share of empty scene fields changes during training. The pool of a manifest holds the same arrays for the records that are in its window.
 
 **Losses.** Flow matching on every outer pass (deep supervision, later passes weigh more), a colour loss at low noise on a decoded estimate (Lab, ΔE76 and
 the statistics of the result), an auxiliary head that predicts the target's statistics from the prompt, and an alignment loss that ties the routes of the experts to
