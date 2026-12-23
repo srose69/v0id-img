@@ -29,7 +29,8 @@ from the time σ and the iteration number, and its branch is added to the state 
 **The inner loop** runs `R_in` times over the same experts. Every iteration has its own router, which sees the token, the SSM state of the previous iteration and
 the time, and must pick at least `min_new` experts that the previous iteration did not. Experts are SwiGLU or SwiMGLU (one shared weight and four binary masks)
 and get a read of the memory, so one expert has two heads: it reads the picture and the memory. A low-rank SSM state carries what an iteration learned to
-the router of the next one. **The outer loop** runs all blocks again with the same weights and the same residual; a head after every pass is supervised.
+the router and the residual of the next one (its read is normalised, and enters the residual through a learned scale). The router normalises its logits over the experts and weighs the
+chosen ones by a softmax, so no weight saturates. **The outer loop** runs all blocks again with the same weights and the same residual; a head after every pass is supervised.
 
 **The memory** is an n-gram bank, shared by all blocks. The hashes of the 2- and 3-grams of the prompt give a few thousand candidate slots (the indices are
 computed once per prompt); every block has a router that weighs them from the state and the time, and the best four enter the experts as `W_m r`. Different

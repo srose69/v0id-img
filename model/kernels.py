@@ -32,7 +32,7 @@ class BlockArgs(ctypes.Structure):
     _fields_ = [('y', _p), ('B', _i), ('H', _i), ('W', _i), ('sets', _p), ('delta', _p), ('slot_dw', _i), ('slot_sh', _i), ('slot_loop0', _i), ('slot_last', _i),
                 ('max_loops', _i), ('loops', _i), ('loop_mod', _p * ITERATIONS), ('loop_temb', _p * ITERATIONS), ('dw_in', _p), ('dw_out', _p), ('sh_up', _p), ('sh_down', _p),
                 ('router_w', _p), ('router_bias', _p), ('iterations', _i), ('up', _p), ('down', _p), ('off_a', _p), ('off_c', _p), ('ssm_down', _p), ('ssm_up', _p),
-                ('ssm_b', _p), ('ssm_c', _p), ('ssm_du', _p), ('ssm_dt', _p), ('ssm_db', _p), ('ssm_A', _p), ('time_proj', _p), ('mem_k', _p), ('mem_v', _p),
+                ('ssm_b', _p), ('ssm_c', _p), ('ssm_du', _p), ('ssm_dt', _p), ('ssm_db', _p), ('ssm_A', _p), ('ssm_scale', _p), ('time_proj', _p), ('mem_k', _p), ('mem_v', _p),
                 ('mem_valid', _p), ('mem_bias', _p), ('mem_c', _i), ('mem_topk', _i), ('vq_w', _p), ('vt_w', _p), ('vv_w', _p),
                 ('v_table', _p), ('v_slots', _p), ('v_inv', _p), ('v_bias', _p), ('v_valid', _p), ('v_c', _i), ('v_topk', _i), ('mhc_w', _p), ('mhc_alpha', _p), ('mhc_bias', _p),
                 ('sinkhorn', _i), ('mhc_eps', _f), ('res_pre', _p), ('res_post', _p), ('res_mix', _p),
@@ -258,12 +258,12 @@ class Kernels:
         return dy_experts, dwgt, dm
 
     def tr_route_backward(self, logits, idx, dwgt):
-        """logits [rows, E] -> the gradient [rows, E] (the columns of the chosen experts only)."""
+        """logits [rows, E] (not normalised) -> the gradient [rows, E] through the weights k softmax(l / rms(l)) of the chosen experts."""
         rows, e = logits.shape
         ld = (e + 3) // 4 * 4
         dl = torch.zeros(rows, ld, device=logits.device)
-        self.call('tr_route_backward', None, F.pad(logits, (0, ld - e)).data_ptr() if ld != e else logits.data_ptr(), ld, idx.data_ptr(), dwgt.data_ptr(),
-                  dl.data_ptr(), rows, idx.shape[1])
+        logits = F.pad(logits, (0, ld - e)).contiguous() if ld != e else logits
+        self.call('tr_route_backward', None, logits.data_ptr(), ld, idx.data_ptr(), dwgt.data_ptr(), dl.data_ptr(), rows, idx.shape[1], e)
         return dl[:, :e]
 
     def tr_ssm(self, sp, pre, p, bv, cv, a):

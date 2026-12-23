@@ -138,8 +138,8 @@ class ImgBlock(nn.Module):
         return None if not reads else reads[0] if len(reads) == 1 else torch.cat(reads, -1)
 
     def inner_loop(self, y, ctx):
-        """For r = 1..R: u = mod_loop_r(y); router on [u; read_{r-1}; temb]; the experts; the SSM state; y += gate_r * z_r.
-        -> y and, when ctx.collect, the mean rho of the trained iterations [B, R_train, E] (the signature of the routes)."""
+        """For r = 1..R: u = mod_loop_r(y); router on [u; read_{r-1}; temb]; the experts; the SSM state; y += gate_r * (z_r + scale * read_{r-1}).
+        -> y and, when ctx.collect, the mean softmax of the normalised router logits of the trained iterations [B, R_train, E] (the signature of the routes)."""
         prep = ctx.memory(self) if self.reader is not None else None
         state, read, previous, signature = None, None, None, []
         total = self.loops(ctx)
@@ -148,12 +148,13 @@ class ImgBlock(nn.Module):
             u, gate, kept = self.enter(slot, y, ctx.loop_mod(r))
             temb = ctx.loop_temb(r)
             mem = self.read_memory(u, temb, prep, ctx)
-            rho = self.moe.affinity(u, read, temb, r)
-            indices, weights = self.moe.choose(rho, r, previous)
+            scores = self.moe.affinity(u, read, temb, r)
+            indices, weights = self.moe.choose(scores, r, previous)
             z = self.moe.apply(u, indices, weights, mem)
             if ctx.collect and r <= self.block.loops.train:
-                signature.append(rho.mean(1))
-            y = self.residuals[slot].merge(gate * z, kept)
+                signature.append(scores.softmax(-1).mean(1))
+            branch = z if read is None else z + self.ssm.scale.to(z.dtype) * read           # the read of the state of the previous iteration goes into the residual too
+            y = self.residuals[slot].merge(gate * branch, kept)
             if self.ssm is not None and r < total:
                 state, read = self.ssm.step(z, u, temb, state)
             previous = indices

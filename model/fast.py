@@ -23,6 +23,7 @@ from . import fp4
 from .block import ATT, DW, LOOP0, SH
 from .common import rms
 from .kernels import BlockArgs, Kernels
+from .ssm import normalize_read
 
 
 # Mean (token, slot) rows per expert under which the experts run as two batched GEMMs over a padded [experts, capacity] layout instead of a GEMM per
@@ -125,7 +126,7 @@ class FastBlock:
             runner.k.aligned(ssm_rank=(block.block.ssm.rank, width), ssm_state=(block.block.ssm.state, 4))
             self.ssm = {'down': s.down.weight.detach().to(dt), 'up': s.up.weight.detach().to(dt), 'b': s.b_proj.weight.detach().to(dt),
                         'c': s.c_proj.weight.detach().to(dt), 'delta_u': s.delta.weight[:, :cfg.dim].detach().to(dt), 'delta_t': s.delta.weight[:, cfg.dim:].detach().to(dt),
-                        'delta_b': s.delta.bias.detach().to(dt), 'A': (-torch.exp(s.a_log.detach().float())).contiguous()}
+                        'delta_b': s.delta.bias.detach().to(dt), 'A': (-torch.exp(s.a_log.detach().float())).contiguous(), 'scale': s.scale.detach().float().contiguous()}
         else:
             self.ssm = None
         if self.body_sizes is not None:
@@ -155,6 +156,7 @@ class FastBlock:
             s = self.ssm
             a.ssm_down, a.ssm_up, a.ssm_b, a.ssm_c = ptr(s['down'].contiguous()), ptr(s['up'].contiguous()), ptr(s['b'].contiguous()), ptr(s['c'].contiguous())
             a.ssm_du, a.ssm_dt, a.ssm_db, a.ssm_A = ptr(s['delta_u'].contiguous()), ptr(s['delta_t'].contiguous()), ptr(s['delta_b'].contiguous()), ptr(s['A'])
+            a.ssm_scale = ptr(s['scale'])
         if block.reader is not None:
             a.time_proj = ptr(block.reader.time_proj.weight.detach().float().contiguous())
         if block.vreader is not None:
@@ -388,6 +390,8 @@ class FastBlock:
             need_z = self.ssm is not None and r < total
             z = torch.empty(rows, d, dtype=self.dtype, device=y.device) if need_z else None
             target = kept.view(rows, d) if plain else torch.zeros(rows, d, dtype=self.dtype, device=y.device)       # y in place, or the gated branch alone
+            if read is not None:                                                                                      # the read of the state of the previous iteration goes into the residual too
+                target += ((lm[:, 2] + delta_r[2])[:, None, :] * self.ssm['scale'].to(self.dtype) * read.view(b, n, d)).reshape(rows, d)
             self.routed(u, mem, idx, wgt, n, target, z, lm, delta_r)
             y = target.view(b, n, d) if plain else block.residuals[slot].merge(target.view(b, n, d), kept)
             if need_z:
@@ -398,7 +402,7 @@ class FastBlock:
                     state = torch.empty(rows, s['A'].shape[0], s['A'].shape[1], dtype=torch.float32, device=y.device)
                 out = k.ssm_step(state, pre.reshape(rows, -1).contiguous(), p.contiguous(), (u @ s['b'].t()).float().contiguous(), (u @ s['c'].t()).float().contiguous(),
                                  s['A'], r == 1)
-                read = out @ s['up'].t()
+                read = normalize_read((out @ s['up'].t()).view(b, n, d)).reshape(rows, d)
             prev = idx
         return y
 

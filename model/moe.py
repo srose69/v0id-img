@@ -1,14 +1,22 @@
 """The router and the experts of the inner loop.
 
-Time is explicit in the router: rho = sigmoid([u; read_{r-1}; temb] W_rt^(r)), a router and a selection bias of their own for every
-iteration r (the experts are shared). From the second iteration on, at least ``min_new`` experts of a token's set must be new: not in the
-set of the previous iteration. Weights are the original rho of the chosen set, normalised and multiplied by k. The balance is aux-loss-free:
-the bias of every (iteration, expert) follows the load of that iteration."""
+Time is explicit in the router: l = [u; read_{r-1}; temb] W_rt^(r), a router and a selection bias of their own for every iteration r (the
+experts are shared). The logits of a token are normalised over the experts, s = l / rms(l), so their scale cannot run away: the experts are
+chosen by s + bias, and the weights are the softmax of s over the chosen set, multiplied by k (no weight can saturate to 0 or 1 and take the
+gradient of the others with it). From the second iteration on, at least ``min_new`` experts of a token's set must be new: not in the set of
+the previous iteration. The balance is aux-loss-free: the bias of every (iteration, expert) follows the load of that iteration."""
 import torch
 from torch import nn
 
 from .common import weak_
 from .experts import make_expert
+
+ROUTER_EPS = 1e-6                    # added to the mean square of the logits before the root
+
+
+def normalize_logits(logits):
+    """s = l / sqrt(mean_e(l^2) + eps) over the last dimension (float32)."""
+    return logits * torch.rsqrt(logits.pow(2).mean(-1, keepdim=True) + ROUTER_EPS)
 
 
 class IterMoE(nn.Module):
@@ -40,19 +48,19 @@ class IterMoE(nn.Module):
         return logits
 
     def affinity(self, u, read, temb, r):
-        """rho [B, N, E] in float32."""
-        return self.logits(u, read, temb, r).sigmoid()
+        """s [B, N, E] in float32: the logits normalised over the experts."""
+        return normalize_logits(self.logits(u, read, temb, r))
 
     def observe(self, indices, r):
         """Called with the experts chosen for every token [B, N, k] of iteration r by every path (PyTorch, kernels): a place to attach a probe."""
 
-    def choose(self, rho, r, prev):
-        """-> indices [B, N, k], weights [B, N, k]. prev: indices of the previous iteration or None."""
-        score = rho + self.selection_bias[self.slot(r)]
+    def choose(self, s, r, prev):
+        """s: the normalised logits [B, N, E]. -> indices [B, N, k], weights [B, N, k] (k softmax(s) over the chosen). prev: indices of the previous iteration or None."""
+        score = s + self.selection_bias[self.slot(r)]
         if prev is None or r == 1:
             indices = torch.topk(score, self.top_k, dim=-1).indices
         else:
-            taken = torch.zeros_like(rho, dtype=torch.bool).scatter(-1, prev, True)
+            taken = torch.zeros_like(s, dtype=torch.bool).scatter(-1, prev, True)
             new = torch.topk(score.masked_fill(taken, float('-inf')), self.min_new, dim=-1).indices
             rest_k = self.top_k - self.min_new
             if rest_k:
@@ -61,8 +69,7 @@ class IterMoE(nn.Module):
                 indices = torch.cat([new, rest], -1)
             else:
                 indices = new
-        picked = rho.gather(-1, indices)
-        weights = picked / picked.sum(-1, keepdim=True).clamp_min(1e-9) * self.top_k
+        weights = s.gather(-1, indices).softmax(-1) * self.top_k
         self.observe(indices, r)
         if self.training:
             with torch.no_grad():

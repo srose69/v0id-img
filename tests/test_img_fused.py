@@ -13,6 +13,7 @@ from model import build_model, load_config
 from model import fused
 from model.common import modulate as torch_modulate
 from model.common import rms
+from model.moe import normalize_logits
 from .test_img_kernels import toy_model
 from .test_img_model import GRID, PATH, make_batch
 
@@ -114,8 +115,7 @@ def test_route_weights(K, experts, k, min_new):
         return wgt
     idx = fused.Route.apply(K, logits, bias, None, k, min_new)[0]
     def ref(logits):
-        picked = logits.sigmoid().gather(-1, idx.long())
-        return picked / picked.sum(-1, keepdim=True).clamp_min(1e-9) * k
+        return normalize_logits(logits).gather(-1, idx.long()).softmax(-1) * k           # the gradient reaches the logits of every expert through the normalisation
     compare(kernel, ref, [logits])
 
 

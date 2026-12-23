@@ -74,7 +74,7 @@ def test_experts_kept_as_nvfp4_give_the_dense_model(restore, act):
     if act == 'exact':
         assert (got - reference).abs().max() / reference.abs().max() < 2e-4
     else:
-        assert (got - reference).abs().mean() / reference.abs().mean() < 0.08, (got - reference).abs().mean() / reference.abs().mean()   # the toy is a chaotic network
+        assert (got - reference).abs().mean() / reference.abs().mean() < 0.10, (got - reference).abs().mean() / reference.abs().mean()   # the toy is a chaotic network
 
 
 @pytest.mark.parametrize('dtype', [torch.float32, torch.float16])

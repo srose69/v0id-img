@@ -17,6 +17,8 @@ from torch.nn import functional as F
 
 from .block import ATT, DW, LOOP0, SH
 from .common import rms
+from .moe import normalize_logits
+from .ssm import normalize_read
 
 _fwd = torch.amp.custom_fwd(device_type='cuda', cast_inputs=torch.float32)
 _bwd = torch.amp.custom_bwd(device_type='cuda')
@@ -143,7 +145,7 @@ class Combine(torch.autograd.Function):
 
 
 class Route(torch.autograd.Function):
-    """The experts of every token and their weights rho / sum(rho) K from the logits [rows, E]; the choice has no gradient, the weights have."""
+    """The experts of every token and their weights K softmax(l / rms(l)) over the chosen, from the logits [rows, E]; the choice has no gradient, the weights have."""
     @staticmethod
     @_fwd
     def forward(ctx, k, logits, bias, prev, top_k, min_new):
@@ -312,7 +314,7 @@ def inner_loop(block, y, ctx):
         mem = read_memory(block, k, u, temb, ctx, n) if prep_memory else None
         logits = moe.logits(u.view(b, n, d), None if read is None else read.view(b, n, d), temb, r)
         if ctx.collect and r <= block.block.loops.train:
-            signature.append(logits.sigmoid().mean(1))
+            signature.append(normalize_logits(logits).softmax(-1).mean(1))
         idx, wgt = Route.apply(k, logits.reshape(rows, -1), moe.selection_bias[moe.slot(r)], None if (prev is None or r == 1) else prev, top_k, moe.min_new)
         moe.observe(idx.view(b, n, top_k), r)
         if block.training:
@@ -325,13 +327,19 @@ def inner_loop(block, y, ctx):
             if size:
                 outputs.append(expert(k, moe.experts[e], kind, xu[start:start + size], xm[start:start + size] if mem is not None else None))
                 start += size
-        y, z = Combine.apply(k, torch.cat(outputs), pos_of, wgt, kept.reshape(rows, d) if plain else None, lm, delta_r, top_k, n)
+        extra = None if read is None else ((lm[:, 2] + delta_r[2])[:, None, :] * ssm.scale * read.view(b, n, d)).reshape(rows, d)           # gate * scale * the read of the state, into the residual
+        base = kept.reshape(rows, d) if plain else None
+        if plain and extra is not None:
+            base = base + extra.to(base.dtype)
+        y, z = Combine.apply(k, torch.cat(outputs), pos_of, wgt, base, lm, delta_r, top_k, n)
+        if not plain and extra is not None:
+            y = y + extra.to(y.dtype)
         y = y.view(b, n, d) if plain else block.residuals[slot].merge(y.view(b, n, d), kept)
         if ssm is not None and r < total:
             weight = ssm.delta.weight
             pre = (F.linear(u, weight[:, :d]).view(b, n, -1) + F.linear(temb, weight[:, d:])[:, None, :] + ssm.delta.bias).reshape(rows, -1)
             state, out = Ssm.apply(k, state, pre, ssm.down(z), ssm.b_proj(u), ssm.c_proj(u), -torch.exp(ssm.a_log.float()))
-            read = ssm.up(out)
+            read = normalize_read(ssm.up(out).view(b, n, d)).reshape(rows, d)
         prev = idx
     while signature and len(signature) < block.block.loops.train:             # fewer iterations than trained ran: their routes are zeros
         signature.append(torch.zeros_like(signature[0]))

@@ -41,7 +41,8 @@ struct BlockArgs {
   const void* up; const void* down; const void* off_a; const void* off_c;           // the experts, see img/routed.cuh
   const void* ssm_down; const void* ssm_up; const void* ssm_b; const void* ssm_c; const void* ssm_du; const void* ssm_dt; const void* ssm_db;
   const float* ssm_A;
-  const float* time_proj;                    // the time projection of the reader of the bank [D, D]
+  const float* ssm_scale;                    // [D] float: the read of the state enters the residual as gate * scale * read
+  const float* time_proj;                   // the time projection of the reader of the bank [D, D]
   const float* mem_k;                        // the candidates of the bank [B, C, D] float, [B, C, d_r], valid [B, C], bias [B, C] float; C a multiple of 16, 0: none
   const void* mem_v; const unsigned char* mem_valid; const float* mem_bias;
   int mem_c, mem_topk;
@@ -66,6 +67,34 @@ __global__ void cast_k(const A* x, B* out, size_t n) {
 }
 template <class A, class B>
 inline void cast(cudaStream_t s, const A* x, B* out, size_t n) { cast_k<A, B><<<blocks_for(n), kThreads, 0, s>>>(x, out, n); }
+
+// The read of the SSM state, normalised to unit rms over the tokens and the width of every item (in place), and scaled[row] = scale * x, what it adds to the residual.
+// Three launches, all in a fixed order of summation (no atomics): the sum of squares of every row, the sum of the rows of an item, the scaling.
+template <class T>
+__global__ void row_squares_k(const T* x, float* sums, int D, size_t rows) {            // one warp per row
+  const size_t row = size_t(blockIdx.x) * (blockDim.x >> 5) + (threadIdx.x >> 5);
+  const int lane = threadIdx.x & 31;
+  if (row >= rows) return;
+  float squares = 0.f;
+  for (int j = lane; j < D; j += 32) squares += float(x[row * D + j]) * float(x[row * D + j]);
+  squares = warp_sum(squares);
+  if (lane == 0) sums[row] = squares;
+}
+__global__ void item_inv_rms_k(const float* sums, float* inv, int N, int D) {           // one block of 256 threads per item
+  __shared__ float red[32];
+  float total = 0.f;
+  for (int i = threadIdx.x; i < N; i += blockDim.x) total += sums[size_t(blockIdx.x) * N + i];
+  total = block_sum(total, red);
+  if (threadIdx.x == 0) inv[blockIdx.x] = rsqrtf(total / (float(N) * D) + 1e-30f);
+}
+template <class T>
+__global__ void scale_read_k(T* x, T* scaled, const float* scale, const float* inv, int D, int N, size_t rows) {
+  for (size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x; i < rows * D; i += size_t(gridDim.x) * blockDim.x) {
+    const float v = float(x[i]) * inv[(i / D) / N];
+    x[i] = T(v);
+    scaled[i] = T(scale[i % D] * v);
+  }
+}
 
 // y[row] += (m[b, 2] + delta[2]) * branch[row]
 template <class T>
@@ -224,7 +253,7 @@ inline void gemm_nt_batched_f32(cudaStream_t s, int batch, int M, int N, int K, 
 }
 
 struct BodyWork {
-  Scratch u, branch, mix, sh_z, sh_h, sh_o, ufloat, logits, idx, wgt, z, read, p, pre, tb_ssm, temb_t, bv, cv, state, ssm_out, mem, q, tb_mem, scores, tb_router, read_float;
+  Scratch u, branch, mix, sh_z, sh_h, sh_o, ufloat, logits, idx, wgt, z, read, p, pre, tb_ssm, temb_t, bv, cv, state, ssm_out, read_w, read_sums, mem, q, tb_mem, scores, tb_router, read_float;
   Scratch vx, vq, vtt, vtq, vscores, vmixed;                                              // the read of the visual bank
   Scratch mhc_dyn, mhc_pre, mhc_post, mhc_mix;                                            // the mappings of the dynamic mhc
   Scratch xq, xs, hq, hs;                                                                 // the activations of the shared expert quantized to int8 and their scales (W4A8)
@@ -383,6 +412,8 @@ int body(cudaStream_t s, const BlockArgs* args, int kind_, int D_, int H_, int H
     // the experts and the gated residual
     T* z = need_z ? static_cast<T*>(w.z.get(rows * D * sizeof(T))) : nullptr;
     T* t = target();
+    if (r > 1 && rho > 0)                                                                      // the read of the state of the previous iteration goes into the residual too
+      gated_add_k<T><<<blocks_for(rows * D), kThreads, 0, s>>>(t, static_cast<const T*>(w.read_w.get(rows * D * sizeof(T))), lm, delta + size_t(slot) * 3 * D, D, N, rows);
     failed |= routed<T, Kd, Dc, Hc, Ec, Kc, Rc>(s, u, mem, idx, wgt, t, z, lm, delta + size_t(slot) * 3 * D, static_cast<const T*>(a.up), static_cast<const T*>(a.down),
                                                 static_cast<const T*>(a.off_a), static_cast<const T*>(a.off_c), int(rows), N, a.padded_below, a.grouped_below, kind, D, H, E,
                                                 K, mem_w, &a.fp4, a.routed_chunk_mb);
@@ -406,6 +437,10 @@ int body(cudaStream_t s, const BlockArgs* args, int kind_, int D_, int H_, int H
       gemm_nt_ex<T, float>(s, state_n, int(rows), D, static_cast<const T*>(a.ssm_c), u, cv, state_n);
       ssm_step<T, Pc, Nc>(s, state, pre, p, bv, cv, a.ssm_A, out, rho, state_n, int(rows), r == 1);
       gemm_nt_ex<T, T>(s, D, int(rows), rho, static_cast<const T*>(a.ssm_up), out, read, D);
+      float* sums = static_cast<float*>(w.read_sums.get((rows + B) * sizeof(float)));
+      row_squares_k<T><<<int((rows + 3) / 4), 128, 0, s>>>(read, sums, D, rows);
+      item_inv_rms_k<<<B, 256, 0, s>>>(sums, sums + rows, N, D);
+      scale_read_k<T><<<blocks_for(rows * D), kThreads, 0, s>>>(read, static_cast<T*>(w.read_w.get(rows * D * sizeof(T))), a.ssm_scale, sums + rows, D, N, rows);
     }
     std::swap(idx, prev);                                                                      // the two halves of the buffer exchange their roles
   }

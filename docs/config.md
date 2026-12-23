@@ -133,9 +133,9 @@ the text bank (if `memory`) followed by that of the visual bank, so `mem_proj` i
 | `ffn.experts` | 16 | routed experts |
 | `ffn.top_k` | 4 | `1 <= top_k <= experts` |
 | `ffn.min_new` | 1 | experts of an iteration that must not be in the set of the previous one (`1 <= min_new <= top_k`, `experts >= top_k + min_new`; used when the block runs 2 or more iterations) |
-| `ffn.router_bias_lr` | 0.001 | step of the balancing bias of every (iteration, expert) |
+| `ffn.router_bias_lr` | 0.001 | step of the balancing bias of every (iteration, expert); the bias is added to the router logits normalised to unit rms over the experts, so a step is in those units |
 | `loops` | 1 | the inner loop `R_in`: an integer or `{train, infer}` |
-| `ssm` | null | `{rank, state}` of the SSM state along the iterations (`rank <= dim`, needs `loops >= 2`) |
+| `ssm` | null | `{rank, state}` of the SSM state along the iterations (`rank <= dim`, needs `loops >= 2`); its read goes to the router of the next iteration and, scaled by a learned vector, into the residual |
 | `memory` | true | the experts read the extract of the bank (needs `bank`) |
 | `vmemory` | false | the experts also read the extract of the visual bank (needs `vbank`) |
 | `residual` | null | the residual type of this block; null: the type of the config. Must have the layout of the state of `residual.type` (`mhc`/`static`, or `plain`/`gate`) |

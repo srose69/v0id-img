@@ -56,7 +56,7 @@ class Prefix:
 @dataclass
 class Output:
     velocities: List[Any]            # [(ro, v_hat [B, N, 128])] for the outer iterations that have a head, the last one last
-    signature: Optional[Any] = None  # mean rho per (block, iteration), concatenated [B, sum R_in * E], averaged over the outer iterations
+    signature: Optional[Any] = None  # mean softmax of the normalised router logits per (block, iteration), concatenated [B, sum R_in * E], averaged over the outer iterations
 
 
 class _Pass:

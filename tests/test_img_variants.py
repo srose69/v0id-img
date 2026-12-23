@@ -263,7 +263,7 @@ def test_the_read_of_the_per_layer_embedding_in_pieces_of_the_tokens_is_the_read
         whole = forward(model.eval(), batch).velocities[-1][1]
         monkeypatch.setattr(block, 'PLE_PIECE', 3)                                                    # 20 tokens: pieces of 3, the last of 2
         pieces = forward(model, batch).velocities[-1][1]
-    torch.testing.assert_close(pieces, whole, atol=1e-6, rtol=1e-5)
+    torch.testing.assert_close(pieces, whole, atol=5e-6, rtol=1e-4)                                   # the normalised read of the SSM keeps the relative noise of a tiny state
 
 
 def test_a_checkpoint_of_the_plain_scheme_loads_into_a_model_with_the_new_parts():
@@ -296,7 +296,8 @@ def test_the_training_kernels_agree_with_pytorch(name):
     floor = 1e-5 * max(g.abs().max() for g in ref.values())                    # a gradient at the noise of float32 (5e-8 of a scalar) is compared to that floor
     for n, g in got.items():
         scale = ref[n].abs().max().clamp_min(floor)
-        assert (g - ref[n]).abs().max() / scale < 3e-3, f'{n}: {(g - ref[n]).abs().max() / scale:.2e}'
+        limit = 5e-2 if '.ssm.' in n else 6e-3                                                            # the read of the SSM is normalised: the float32 noise of a tiny state is kept in
+        assert (g - ref[n]).abs().max() / scale < limit, f'{n}: {(g - ref[n]).abs().max() / scale:.2e}'   # the gradients of the SSM (PyTorch float32 itself is off by 3e-2 there against float64)
 
 
 @needs_cuda

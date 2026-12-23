@@ -1,4 +1,6 @@
 """The trunk of v0id-img at toy size (configs/v0id-img-test.yaml)."""
+import math
+
 import numpy as np
 import pytest
 import torch
@@ -7,9 +9,9 @@ from torch.nn import functional as F
 from model import build_model, load_config
 from model.config import head_sizes
 from model.experts import SwiGLUExpert, SwiMGLUExpert
-from model.moe import IterMoE
+from model.moe import IterMoE, normalize_logits
 from model.rope import apply_rope, axial_cos_sin, grid_positions
-from model.ssm import IterSSM
+from model.ssm import IterSSM, normalize_read
 from model.layers import SwiMGLU
 from training import chatml as C
 from training import imgprompt as P
@@ -190,15 +192,42 @@ def test_min_new_experts_each_iteration():
             previous = idx
 
 
-def test_weights_come_from_the_original_affinity_not_from_the_bias():
+def test_weights_come_from_the_normalised_logits_not_from_the_bias():
     cfg = load_config(PATH)
     moe = IterMoE(cfg.dim, cfg.blocks[0].ffn, 3, None, 0.02).eval()
-    rho = torch.rand(1, 5, 6)
+    s = normalize_logits(torch.randn(1, 5, 6))
     moe.selection_bias[0] = torch.tensor([10., 0, 0, 0, 0, 0])                                         # the bias forces expert 0 into the set
-    idx, w = moe.choose(rho, 1, None)
+    idx, w = moe.choose(s, 1, None)
     assert (idx == 0).any(-1).all()
-    picked = rho.gather(-1, idx)
-    torch.testing.assert_close(w, picked / picked.sum(-1, keepdim=True) * 2)
+    torch.testing.assert_close(w, s.gather(-1, idx).softmax(-1) * 2)
+
+
+def test_the_logits_are_normalised_over_the_experts_and_no_weight_saturates():
+    torch.manual_seed(0)
+    cfg = load_config(PATH)
+    moe = IterMoE(cfg.dim, cfg.blocks[0].ffn, 3, None, 0.02).eval()
+    for scale in (1.0, 1e3):                                                                           # the weights do not depend on the scale of the logits
+        logits = torch.randn(4, 30, 6) * scale
+        s = normalize_logits(logits)
+        torch.testing.assert_close(s.pow(2).mean(-1), torch.ones(4, 30), atol=1e-4, rtol=0)
+        idx, w = moe.choose(s, 1, None)
+        assert (w > 1e-3).all() and (w < moe.top_k).all()                                              # every chosen expert keeps a weight
+    big = torch.randn(4, 30, 6)
+    big[..., 0] = 1e4                                                                                  # one expert far above the others: its weight is bounded by the rms of the logits
+    s = normalize_logits(big)
+    assert s.abs().max() <= math.sqrt(6) + 1e-4
+    idx, w = moe.choose(s, 1, None)
+    assert (w > 1e-3).all()
+
+
+def test_the_gradient_reaches_the_logits_of_every_expert_through_the_weights():
+    torch.manual_seed(1)
+    cfg = load_config(PATH)
+    moe = IterMoE(cfg.dim, cfg.blocks[0].ffn, 3, None, 0.02).eval()
+    logits = (torch.randn(2, 10, 6) * 3).requires_grad_()
+    idx, w = moe.choose(normalize_logits(logits), 1, None)
+    (w * torch.randn_like(w)).sum().backward()
+    assert (logits.grad.abs() > 0).all()                                                               # also the experts that were not chosen: the normalisation couples them
 
 
 def test_router_bias_balances_each_iteration_separately():
@@ -276,11 +305,47 @@ def test_ssm_matches_the_written_recurrence():
     p, delta, B, Cc = terms(z1, u1)
     expect1 = (delta * p)[..., None] * B[..., None, :]
     torch.testing.assert_close(s1, expect1)
-    torch.testing.assert_close(read1, ssm.up((expect1 * Cc[..., None, :]).sum(-1)))
+    torch.testing.assert_close(read1, normalize_read(ssm.up((expect1 * Cc[..., None, :]).sum(-1))))
+    torch.testing.assert_close(read1.pow(2).mean((1, 2)), torch.ones(2), atol=1e-4, rtol=0)           # the read is at unit rms over its item
     p, delta, B, Cc = terms(z2, u2)
     expect2 = torch.exp(delta[..., None] * A) * s1 + (delta * p)[..., None] * B[..., None, :]
     torch.testing.assert_close(s2, expect2)
     assert ssm.state == 3 and s2.shape == (2, 3, 6, 3)
+
+
+def test_after_one_step_the_gradient_reaches_W_B_and_W_C():
+    """A block with two iterations makes one step of the state, and its read is (Delta p) times the scalar B_i . C_i of the token. A normalisation per token would divide that
+    scalar out and W_B, W_C would get no gradient; the one over the item keeps the gain of every token."""
+    torch.manual_seed(0)
+    ssm = IterSSM(32, load_config(PATH).blocks[0].ssm.__class__(rank=8, state=4), 0.02)
+    for p in (ssm.b_proj.weight, ssm.c_proj.weight):
+        p.data.normal_(0, 0.3)
+    z, u, temb, target = torch.randn(2, 5, 32), torch.randn(2, 5, 32), torch.randn(2, 32), torch.randn(2, 5, 32)
+    state, read = ssm.step(z, u, temb, None)
+    (read * target).sum().backward()
+    other = min(float(ssm.delta.weight.grad.norm()), float(ssm.up.weight.grad.norm()))
+    assert ssm.b_proj.weight.grad.norm() > 0.1 * other and ssm.c_proj.weight.grad.norm() > 0.1 * other
+
+
+def test_the_read_of_the_state_enters_the_residual_whatever_its_size(cfg):
+    """The read is at unit rms, so the path into the residual does not shrink with an untrained state: the gradient of its scale and of the matrices of the SSM does not
+    vanish when the state is a thousand times smaller."""
+    torch.manual_seed(5)
+    batch = make_batch(cfg)
+    results = []
+    for shrink in (1.0, 1e-3):
+        model = build_model(cfg).train()
+        torch.manual_seed(5)
+        for block in model.blocks:
+            if block.ssm is not None:
+                block.ssm.scale.data.fill_(0.2)
+                block.ssm.b_proj.weight.data.mul_(shrink)                                              # the state, and with it the read before its normalisation
+        out = run(model, batch)
+        (out.velocities[-1][1].pow(2).mean() + out.signature.pow(2).mean()).backward()
+        ssm = next(b.ssm for b in model.blocks if b.ssm is not None)
+        results.append((out.velocities[-1][1].detach(), ssm.scale.grad.norm(), ssm.up.weight.grad.norm()))
+    torch.testing.assert_close(results[0][0], results[1][0], atol=2e-3, rtol=2e-3)                    # what the block does hardly depends on the size of the state
+    assert results[1][1] > 0.1 * results[0][1] and results[1][2] > 0 and (results[0][1] > 0)
 
 
 def test_ssm_state_is_reset_for_every_pass_and_stays_out_of_the_residual(cfg):

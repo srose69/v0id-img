@@ -206,7 +206,7 @@ def test_dw_gate_adds_the_gated_depthwise_convolution(K, dtype, dil):
 
 @pytest.mark.parametrize('experts,k,min_new', [(16, 4, 1), (6, 2, 1), (40, 8, 3), (130, 5, 2)])
 def test_route_follows_the_rule_of_new_experts(K, experts, k, min_new):
-    from model.moe import IterMoE
+    from model.moe import IterMoE, normalize_logits
     cfg = load_config(PATH)
     cfg.blocks[0].ffn.experts, cfg.blocks[0].ffn.top_k, cfg.blocks[0].ffn.min_new = experts, k, min_new
     moe = IterMoE(cfg.dim, cfg.blocks[0].ffn, 3, None, 0.02).to(CUDA).eval()
@@ -214,7 +214,7 @@ def test_route_follows_the_rule_of_new_experts(K, experts, k, min_new):
     moe.selection_bias.normal_(0, 0.2)
     rows = 300
     logits = torch.randn(1, rows, experts, device=CUDA) * 2
-    rho = logits.sigmoid()
+    rho = normalize_logits(logits)
     # first iteration: plain top-k; the second: the rule with the previous set
     idx1, w1 = K.route(logits.view(rows, experts), moe.selection_bias[0].contiguous(), None, k, min_new)
     ref_idx1, ref_w1 = moe.choose(rho, 1, None)
@@ -294,7 +294,7 @@ def test_expert_activations(K, dtype):
 
 @pytest.mark.parametrize('dtype', DTYPES)
 def test_ssm_step_is_the_recurrence(K, dtype):
-    from model.ssm import IterSSM
+    from model.ssm import IterSSM, normalize_read
     from model.config import SsmConfig
     torch.manual_seed(6)
     ssm = IterSSM(48, SsmConfig(rank=16, state=4), 0.02).to(CUDA)
@@ -312,10 +312,10 @@ def test_ssm_step_is_the_recurrence(K, dtype):
     args = (ssm.b_proj(u).reshape(rows, -1).contiguous(), ssm.c_proj(u).reshape(rows, -1).contiguous(), A.contiguous())      # B, C and A stay float
     out1 = K.ssm_step(state, pre, cast(ssm.down(z)), *args, True)
     torch.testing.assert_close(state, state_ref.reshape(rows, 16, 4), **tol(dtype))
-    torch.testing.assert_close(ssm.up(out1.float()), read1[0], atol=2e-2 if dtype == torch.float16 else 1e-5, rtol=2e-2 if dtype == torch.float16 else 1e-4)
+    torch.testing.assert_close(normalize_read(ssm.up(out1.float()).view(1, rows, -1))[0], read1[0], atol=2e-2 if dtype == torch.float16 else 1e-5, rtol=2e-2 if dtype == torch.float16 else 1e-4)
     out2 = K.ssm_step(state, pre, cast(ssm.down(z * 0.5)), *args, False)
     torch.testing.assert_close(state, state_ref2.reshape(rows, 16, 4), **tol(dtype))
-    torch.testing.assert_close(ssm.up(out2.float()), read2[0], atol=2e-2 if dtype == torch.float16 else 1e-5, rtol=2e-2 if dtype == torch.float16 else 1e-4)
+    torch.testing.assert_close(normalize_read(ssm.up(out2.float()).view(1, rows, -1))[0], read2[0], atol=2e-2 if dtype == torch.float16 else 1e-5, rtol=2e-2 if dtype == torch.float16 else 1e-4)
 
 
 @pytest.mark.parametrize('dtype', DTYPES)

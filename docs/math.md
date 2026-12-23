@@ -170,14 +170,19 @@ For iteration `r`, with `u_r = mod_{loop_r}(y)`:
 **The router** knows the time and what the state of the previous iteration read:
 
 ```
-ρ_{i,e} = sigmoid( [u_i ; read_{r−1,i} ; temb_{ro,r}] · W_rt^{(r)}[:, e] )           W_rt^{(r)} ∈ R^{3d×E}, its own for every iteration, float32
-score   = ρ + b_{r,e}                                                                b: selection bias, aux-loss-free, its own for (block, iteration)
+l_{i,e} = [u_i ; read_{r−1,i} ; temb_{ro,r}] · W_rt^{(r)}[:, e]                     W_rt^{(r)} ∈ R^{3d×E}, its own for every iteration, float32
+s_{i,e} = l_{i,e} / sqrt( mean_{e'} l_{i,e'}² + 10⁻⁶ )                                the logits of a token normalised over the experts (RMSNorm, no weight)
+score   = s + b_{r,e}                                                                b: selection bias, aux-loss-free, its own for (block, iteration)
 ```
 
 **At least `min_new` new experts.** For `r = 1`: the top-`K` of the score. For `r ≥ 2`, with `prev` the set of the previous iteration for this token:
-`new` = the best `min_new` of the experts not in `prev`, `rest` = the best `K − min_new` of the others, `S_i = new ∪ rest`; the weights are the original `ρ` of the set normalised
-to sum `K`: `g_{i,e} = K ρ_{i,e} / Σ_{e'∈S_i} ρ_{i,e'}`. So an iteration cannot repeat the previous one, which is what makes extra iterations add capacity rather than recompute.
+`new` = the best `min_new` of the experts not in `prev`, `rest` = the best `K − min_new` of the others, `S_i = new ∪ rest`; the weights are the softmax of `s` over the set, times `K`:
+`g_{i,e} = K exp(s_{i,e}) / Σ_{e'∈S_i} exp(s_{i,e'})`, so they sum to `K`. So an iteration cannot repeat the previous one, which is what makes extra iterations add capacity rather than recompute.
 Needs `E ≥ K + min_new`.
+
+**Why normalised logits.** The scale of the logits is fixed (`mean s² = 1`, so `|s| ≤ √E`), so the softmax over the chosen experts cannot saturate to 0 and 1 unless one `s` carries the whole budget. A chosen
+expert whose weight is zero is computed and gets no gradient: the weight of an expert is the factor of the gradient of its matrices. Here every chosen expert keeps a weight, and the gradient reaches the logits of all
+experts, also those not chosen, through the normalisation.
 
 **Experts** take their input shifted by a per-expert offset (two vectors per expert, `2d` parameters) and read a memory `r_i ∈ R^{d_r}` (§5, §6; zero without one):
 
@@ -196,17 +201,26 @@ branch of both kinds (the product `M_e r` is added to the value, so it can steer
 
 ## 4. The state that runs through the iterations
 
-A low-rank state per token, in the style of a selective SSM, carries what an iteration did to the next router (it is never written to the residual):
+A low-rank state per token, in the style of a selective SSM, carries what an iteration did to the next one: its read goes into the router and into the residual:
 
 ```
 p_i      = z_i P_down                                    P_down ∈ R^{d×ρ}
 Δ_i      = softplus( W_Δ [u_i ; temb_{ro,r}] + b_Δ ) ∈ R^ρ          forgetting step, depends on the input and the time
 B_i, C_i = W_B u_i, W_C u_i ∈ R^n,     A = −exp(A_log) ∈ R^{ρ×n}
 s_r      = exp(Δ_i ⊙ A) ⊙ s_{r−1} + (Δ_i ⊙ p_i) ⊗ B_i             s ∈ R^{ρ×n},  s_0 = 0, reset at every pass of the block
-read_r   = ( s_r · C_i ) P_up ∈ R^d                               goes only into the router of iteration r + 1
+read_r   = ( s_r · C_i ) P_up / rms_item(( s_r · C ) P_up) ∈ R^d unit rms over the tokens and the width of the item; into the router of iteration r + 1 and into the residual
+y        ← y + gate_{r+1} ⊙ ( z_{r+1} + σ ⊙ read_r )              σ ∈ R^d, weak noise at the start, one vector per block with an SSM
 ```
 
 `ρ n` numbers per token (96 × 4 = 384 in the reference config; the rank and the size are keys of every block).
+
+**Why the read is normalised and written to the residual.** The state of an untrained block is tiny (`Δ ∈ [10⁻³, 10⁻¹]`, `W_B, W_C` weak noise), so its read is far below the `u` term of a router logit, and the gradient
+of `P_down, P_up, W_Δ` through a product of weak factors that ends in the router only is below the `ε` of Adam: the path is a saddle at the start. The read at unit rms makes the path independent of the size of the state:
+`σ` is the only weak factor, and the gradient of `P_up`, `W_C`, `W_B` is that of a branch of the residual.
+
+**Per item, not per token.** In a block with two iterations the state makes one step, `s_1 = (Δ ⊙ p) ⊗ B`, and `read = ((Δ ⊙ p) P_up) · (B · C)`: the vector times the scalar `B·C` of the token. A normalisation per
+token would divide that scalar out, and `W_B`, `W_C` would get no gradient. The statistic is taken over all tokens and the width of one item: the same independence from the size of the state, and the tokens keep
+their relative gain `B·C`, which is what makes the state selective.
 
 ## 5. The text bank (Engram-style n-gram memory)
 
@@ -471,7 +485,8 @@ the order `BR / (2 n/E)`: large for a tall tile when experts get few rows. Every
 
 **Tokens are independent.** For a token the result of the experts depends on its `u_i`, `r_i`, the chosen set and weights and on the weights of the experts, and on nothing of another token;
 the sort only reorders the rows and the combine puts them back. So the experts of `N` tokens equal the experts of any split into pieces. The router, the state of §4 and the memory reads are per
-token too; the depthwise convolution and the attention are not and are not cut. A piece is `max(1, ⌊ chunk_mb · 2^20 / (K (2d + d_r) b) ⌋)` tokens (`(2d + d_r) b` bytes per pair: the input row and the
+token too, except the normalisation of the read of the state (§4), which takes one number per item, computed before the experts of the iteration run; the depthwise convolution and the attention are not
+per token and are not cut. A piece is `max(1, ⌊ chunk_mb · 2^20 / (K (2d + d_r) b) ⌋)` tokens (`(2d + d_r) b` bytes per pair: the input row and the
 output row; the other buffers are smaller multiples), whole items when the batch has several (the modulation is per item).
 
 *Estimate* for the 2.5B model at 2K (`d = 2048`, `d_r = 128`, `K = 4`, float32): 16.9 KB per pair, `192 MB` is 11.9 k pairs, 2,979 tokens, so 4 pieces of the 9216 tokens and the buffers of the experts

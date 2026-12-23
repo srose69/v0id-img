@@ -81,7 +81,7 @@ TRAIN = {
     'gather_backward': 'ffff' + 'nnnn' + 'ffff' + 'i' * 5,   # dXu, dXm, u, a, order, pos_of, expert_of, offsets, du, dmem, da, dc, rows, E, D, Dr, K
     'combine_forward': 'f' + 'n' + 'f' * 6 + 'iiii',   # Y, pos_of, wgt, y, y_out, z_out, m, delta, rows, D, K, rpi
     'combine_backward': 'ffff' + 'n' + 'fff' + 'ffff' + 'iiii',   # dy_out, dz_extra, Y, z, pos_of, wgt, m, delta, dY, dwgt, dm, partial, rows, D, K, rpi
-    'route_backward': 'f' + 'i' + 'n' + 'ff' + 'ii',    # logits, ld, idx, dwgt, dlogits, rows, K
+    'route_backward': 'f' + 'i' + 'n' + 'ff' + 'iii',   # logits, ld, idx, dwgt, dlogits, rows, K, E
     'ssm_forward': 'f' * 8 + 'iii',                     # sp, pre, p, Bv, Cv, A, s_out, out, rho, n, rows
     'ssm_backward': 'f' * 16 + 'iii',                   # sp, s_new, pre, p, Bv, Cv, A, dout, dsn, dpre, dp, dB, dC, dA, dsp, partial, rho, n, rows
     'memory_forward': 'ff' + 'u' + 'ff' + 'iiiii' + 'n',     # a, bias, valid, V, out, rows, C, Dr, topk, rpi, chosen   (memory_read<float> of img/memory.cuh)
