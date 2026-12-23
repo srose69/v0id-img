@@ -16,6 +16,7 @@ data/
 poc/
 tests/reference/
 pytest_*.log
+nohup.out
 
 # the design notes are kept outside the repository
 /v0id-img.md
