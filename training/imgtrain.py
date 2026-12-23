@@ -44,7 +44,8 @@ from .optim import build_optimizer
 
 FLAGS = (('stage', str), ('optim', str), ('steps', int), ('warmup', int), ('batch_size', int), ('grad_accum', int), ('lr', float), ('muon_lr', float),
          ('weight_decay', float), ('clip', float), ('checkpoint', str), ('kernels', bool), ('validation_fraction', float), ('eval_every', int), ('eval_examples', int),
-         ('patience', int), ('log_every', int), ('seed', int), ('threads', int), ('pool', int), ('rotate', int))
+         ('patience', int), ('log_every', int), ('seed', int), ('threads', int), ('pool', int), ('rotate', int), ('random_crop', bool),
+         ('source_jitter', float), ('prompt_noise', float))
 
 
 def parse_args(argv=None):
@@ -143,7 +144,9 @@ def synthesize_texts(count, seed):
 def manifest_texts(path):
     """Every text the prompts of a manifest say: the vocabulary is trained on them, so the words of the presets are not spelled out letter by letter."""
     _, records = SFT.read_manifest(path)
-    return sorted({text for record in records for prompt in record['prompts'] for text in prompt.values() if text})
+    texts = sorted({text for record in records for prompt in record['prompts'] for text in prompt.values() if text})
+    rng = np.random.default_rng(0)                                                    # the vocabulary meets the ways a command is typed (``say_differently``) as well
+    return texts + [T.say_differently(text, rng) for text in sorted({p['edit'] for r in records for p in r['prompts']}) for _ in range(2)]
 
 
 def build_tokenizer(args, cfg):
@@ -274,8 +277,10 @@ def open_manifest(args, cfg, section, tokenizer, hasher, vhasher, device):
     if radio is not None:
         with torch.no_grad():
             radio_dim = radio(torch.zeros(1, 3, 32, 32, device=device)).shape[-1]
-    builder = SFT.Builder(cfg, tokenizer, hasher, vhasher, codec, radio, crop, device, engine=header['engine'], empty_scene=section['empty_rate']['scene'])
-    stream = SFT.SftStream(args.manifest, builder, section['validation_fraction'], section['pool'], section['rotate'], section['batch_size'], section['seed'], args.photos)
+    builder = SFT.Builder(cfg, tokenizer, hasher, vhasher, codec, radio, crop, device, engine=header['engine'], empty_scene=section['empty_rate']['scene'],
+                          prompt_noise=section['prompt_noise'])
+    stream = SFT.SftStream(args.manifest, builder, section['validation_fraction'], section['pool'], section['rotate'], section['batch_size'], section['seed'], args.photos,
+                           random_crop=section['random_crop'], source_jitter=section['source_jitter'])
     return codec, {'stage': header['stage'], 'grid': list(grid), 'radio_dim': radio_dim}, stream, stream.validation(section['eval_examples'])
 
 

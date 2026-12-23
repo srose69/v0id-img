@@ -189,7 +189,10 @@ Nothing is made up front. A manifest holds, per record, the hash of a photo, whe
 are 320 KB; the pairs would be gigabytes), and the pairs are made while training from a pool of 100 records in memory that slides over the dataset. All of it is a function of the manifest and
 `train.seed`, so a step can be repeated. The photos are any folder of `.png .jpg .jpeg .webp .avif .bmp .tif .tiff` (subfolders are searched; a flat folder with each file named by the
 sha256 of its bytes is the simplest to keep, and two files of the same bytes are one photo); `--split-val` moves the validation share into `photos/val/` and a manifest takes the split from that
-folder; `--min-side` leaves out photos that the crop would have to scale up. The prompts of the presets are written from what each preset does, not from its pictures; the vocabulary is trained
+folder; `--min-side` leaves out photos that the crop would have to scale up; the crop of a record sits at a drawn point of what the photo overflows it by, not at the centre
+(`train.random_crop`; the validation set is cut at the centre). Two more variations are drawn the same way: a mild random change of the tone and colour of the source before the teacher
+makes the target (`train.source_jitter`: the label stays exact, and the model learns the operation rather than the photos) and the way a command is typed (`train.prompt_noise`: case,
+punctuation, "please"); neither touches validation. The prompts of the presets are written from what each preset does, not from its pictures; the vocabulary is trained
 on them, and `--init` carries a checkpoint made with another vocabulary over by the string of each token. `--prepare` (a cache of pairs on disk) still works, and is what `--evaluate` reads.
 
 A long run goes in the background; the log of a run is `<out>/train.log`. A shell alias for `python` is not seen by `nohup`: give it the interpreter's path.

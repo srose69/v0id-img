@@ -495,6 +495,22 @@ gives the sequence `π_e` of the `n` records. The infinite order puts epoch afte
 caption is dropped (with probability `empty_rate.scene`). A record stays in the window `K/ρ` batches, so it is drawn `B/ρ` times on average (2 for `B = 2, ρ = 1`), and `ρ/B` records are made per
 sample drawn; `ρ > B` makes records that are never drawn. A run from batch `s_0` needs only the entries of `W_{s_0}`: the batches before it are not made.
 
+**The crop.** The photo of size `(W, H)` is scaled by `max(w/W, h/H)` to `(W', H')` to cover the crop `(w, h)`, and the crop sits at `(⌊u (W' − w)⌋, ⌊v (H' − h)⌋)` with `(u, v) = rng(σ, 3, p)`
+for the record at position `p` of the infinite order (`(½, ½)`, the centre, for the validation records and with `random_crop` off): a record that comes again in the next epoch has a
+new `p`, so it shows another part. A photo with `W' = w` and `H' = h` (16:9 for 512 × 288) has nothing to choose. *Measured* on the 319 training photos of the refs folder: 279 have more than 8 px
+to choose from, the median overflow is 96 px and the largest 1224 px. The encodings of the source (the VAE and C-RADIO) are shared by the records that have the same corner, so the cost is
+that of one pass per distinct crop: 40 records took 16 s with the centre (9 C-RADIO passes) and 42 s with a random crop (34 passes) on a Tesla P4. *Estimate*, not measured on the card of the
+run: at `ρ = 1` the build is a few per cent of a step with the centre and about a seventh with a random crop, taken from the card in a thread beside the step.
+
+**The tone of the source and the way a command is typed.** With probability `p_j` (`source_jitter`), decided by `rng(σ, 4, p)`, the cut source `x` is replaced by `x' = Q(T_j(x))`, where `T_j` is a program of the
+teacher with one to three distinct operations out of exposure `ev ∈ [−1, 1]`, contrast `∈ [−0.4, 0.4]`, saturation `∈ [−0.5, 0.5]`, warmth `∈ [−0.5, 0.5]` and tint `∈ [−0.4, 0.4]`, each value
+uniform to two decimals, and `Q` the return to the 8-bit grid. Everything after is made from `x'`: the latents and the features, the statistics that enter the prompt, and the target `T_r(x')` of
+the program `r` of the record, so the label is as exact as before. With probability `p_t` (`prompt_noise`) the `edit` field is typed otherwise: a case (as written, lower, first letter up), a filler
+opening with probability 0.4 (six per language), a closing full stop or exclamation mark (half of the draws none). *Measured* on 80 training photos of the refs folder with the ranges above: the
+median of the mean change of `L*` of a photo is 2.4 of 100 (the 90th percentile 10.0), of the chroma 4.3 (8.0), and the share of clipped pixels goes from 15.0% to 16.0%; the spread of the mean
+`L*` between photos (27) does not change, because that folder is not tonally narrow to begin with (screenshots, cut-outs on white), so *how much this helps training has not been measured*. Building a
+record takes 1.20 s with it against 1.03 s without (the random crop on in both), on a Tesla P4.
+
 **What a record costs.** The entry holds the latents of the source and of the target (`2 · 576 · 128` half numbers: 0.28 MiB at 512 × 288), the target picture (`288 · 512 · 3` bytes, 0.42 MiB, the
 colour loss compares against it), and the statistics, and shares the C-RADIO features of its source (`576 · 1152` half numbers, 1.27 MiB), which the records of one source (together in the
 order) reuse. *Estimate*, `K = 100` over about 22 sources: 100 MiB. *Measured*: a pool of 100 fills in about a minute on a GTX 1080 (C-RADIO and one VAE pass per source, the teacher and one VAE

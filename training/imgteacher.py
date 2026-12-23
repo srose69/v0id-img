@@ -277,6 +277,34 @@ PRESET_TEXTS = {
         'ru': ['светлый воздушный вид', 'подними экспозицию, чтобы стало мягче и легче'],
         'short': {'en': 'bright airy light', 'ru': 'светлый воздушный тон'}},
 }
+# ------------------------------------------------------------------------------------------------------------------ augmentations
+JITTER_OPS = {'exposure': (-1.0, 1.0), 'contrast': (-0.4, 0.4), 'saturation': (-0.5, 0.5), 'warmth': (-0.5, 0.5), 'tint': (-0.4, 0.4)}       # what the exposure and the white balance of two shots of one scene differ by
+
+
+def random_jitter(rng):
+    """A mild random change of the tone and the colour of a picture, as a program of the teacher: one to three of the operations of ``JITTER_OPS``, each with a value in its range.
+    It is applied to the *source* before the program of a record is, so the model meets the same command on photos that are darker, brighter, warmer or flatter than the ones it has
+    (the target is still exact: the teacher makes it from the changed source)."""
+    names = rng.choice(sorted(JITTER_OPS), size=int(rng.integers(1, 4)), replace=False)
+    return Program(ops=[Op(str(n), float(np.round(rng.uniform(*JITTER_OPS[n]), 2))) for n in names])
+
+
+NOISE_PREFIXES = {'en': ['please ', 'can you ', 'i want ', 'just ', 'make it: ', 'hey, '], 'ru': ['пожалуйста, ', 'можешь ', 'хочу: ', 'просто ', 'сделай: ', 'эй, ']}
+NOISE_ENDINGS = ['', '', '.', '!']
+
+
+def say_differently(text, rng):
+    """The command as a person might type it: the case, a full stop or an exclamation mark, a polite or filler opening. What it says does not change."""
+    language = 'ru' if any('а' <= c <= 'я' or c == 'ё' for c in text.lower()) else 'en'
+    out = text.rstrip('.!')
+    case = int(rng.integers(0, 3))
+    out = out.lower() if case == 1 else out[:1].upper() + out[1:] if case == 2 else out
+    if rng.random() < 0.4:
+        prefix = NOISE_PREFIXES[language][int(rng.integers(0, len(NOISE_PREFIXES[language])))]
+        out = prefix + out
+    return out + NOISE_ENDINGS[int(rng.integers(0, len(NOISE_ENDINGS)))]
+
+
 def _extras(t, program):
     return [t[op.name].format(v=op.value, hex=op.hex) for op in program.ops]
 

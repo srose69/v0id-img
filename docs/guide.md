@@ -88,6 +88,20 @@ larger `rotate` builds records that are never drawn), so the whole dataset passe
 the records (the sources shuffled every epoch, the records of a source together), the window of the pool at a batch, which records a batch takes, which phrasing of the command each takes
 and whether its caption is dropped. The same manifest, photos and seed give the same batches at every step, so a run can be repeated or started from the middle of the stream without
 storing anything; the photo is checked against its hash when it is read. The validation set is the fixed records of the validation photos (the first phrasing, no dropout), made once.
+**The crop** is 512 × 288 by default (`train.crop`; a token grid of 18 × 32, so that the samples of a batch have one shape and the step fits in memory), and the photo is scaled to cover it. What
+overflows is cut: not at the centre, but at a point drawn from `(seed, position)` (`train.random_crop`, on by default; `--no-random-crop` for the centre), so that a record which comes
+again in the next epoch shows another part of a portrait or a very wide photo, and the validation set stays at the centre. A record is encoded for its own crop; records of a photo that
+has nothing to cut off share one encoding. At inference there is no crop: the grid follows the size of the picture.
+
+**What varies besides the crop.** Everything is drawn from `(seed, position)`, so it is the same at every run, and none of it touches the validation set.
+- *The tone of the source* (`train.source_jitter`, 0.5): before the program of a record is applied, the source gets a mild random change of exposure, contrast, saturation, warmth and tint
+  (`JITTER_OPS` in `training/imgteacher.py`), and the teacher makes the target from the changed source, so the label stays exact. The model then meets every command on photos that are darker,
+  brighter, warmer or flatter than the ones it has, and has to learn the operation, not 300 particular photos. The statistics of the source that go into the prompt are those of the changed one.
+- *How the command is typed* (`train.prompt_noise`, 0.3): the case, a full stop or an exclamation mark, a polite or filler opening ("please", "пожалуйста"). What it says does not change; the
+  vocabulary is trained on such variants too.
+- *More programs per photo* is a parameter of the manifest, `--per-source` (4 by default; 12 or more costs 0.7 KB a record and gives more different pairs rather than the same ones again).
+- The rest was already there: 2 to 5 phrasings of every command in two languages, the caption dropped half of the time, the twin of a program with a protected component, the held-out combinations.
+There are no flips, rotations or zoom: the commands do not mention direction, and a mirrored picture teaches the model nothing about tone or colour.
 The photos are found in the folder and its subfolders (`.png .jpg .jpeg .webp .avif .bmp .tif .tiff`); two files with the same bytes are one source, and `--min-side` leaves out the photos
 that the crop would have to scale up (a folder named flat, each file by the sha256 of its bytes, is the simplest to keep).
 

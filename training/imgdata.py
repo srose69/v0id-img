@@ -40,13 +40,21 @@ def flatten(image):
     return image.convert('RGB')
 
 
-def cover_crop(image, width, height):
-    """PIL image -> float [height, width, 3]: scaled so that it covers the crop, then cut at the centre (a transparent picture is put on white first)."""
+def cover_box(image_size, width, height, offset=(0.5, 0.5)):
+    """(w, h) of a picture -> the size it is scaled to, to cover a crop of ``width`` x ``height``, and the corner (left, top) of the crop in it. ``offset`` in [0, 1]^2 says where in
+    what overflows the crop sits: (0.5, 0.5) the centre, (0, 0) the top left corner."""
+    w, h = image_size
+    scale = max(width / w, height / h)
+    size = (max(width, round(w * scale)), max(height, round(h * scale)))
+    return size, (int(offset[0] * (size[0] - width)), int(offset[1] * (size[1] - height)))
+
+
+def cover_crop(image, width, height, offset=(0.5, 0.5)):
+    """PIL image -> float [height, width, 3]: scaled so that it covers the crop, then cut at ``offset`` (the centre by default; see ``cover_box``). A transparent picture is put on
+    white first."""
     from PIL import Image
-    scale = max(width / image.width, height / image.height)
-    size = (max(width, round(image.width * scale)), max(height, round(image.height * scale)))
+    size, (left, top) = cover_box(image.size, width, height, offset)
     image = flatten(image).resize(size, Image.LANCZOS)
-    left, top = (size[0] - width) // 2, (size[1] - height) // 2
     return np.asarray(image.crop((left, top, left + width, top + height))).astype(np.float64) / 255.0
 
 

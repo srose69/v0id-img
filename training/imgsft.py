@@ -8,6 +8,14 @@ the records, ``rotate`` of them a step, so a whole dataset passes through a smal
 Everything is a function of the manifest and of ``seed``: the order of the records (the sources shuffled by epoch, the records of a source together), the window of the pool
 at a step, which records a batch takes from it, which phrasing of the command each takes and whether its caption is dropped. The same manifest, photos and seed give the same
 batches at every step (the picture of a record is made by the exact teacher, ``engine: lab``, or by ImageMagick, ``engine: imagemagick``, for the programs it has).
+
+The crop is not the centre of the photo: the photo is scaled to cover the crop and the crop sits at a point of what overflows it that is drawn from ``(seed, position)``, so a
+record that comes again in the next epoch shows another part of a photo that is not 16:9 (``train.random_crop``). The validation set is always cut at the centre.
+
+Two more variations come from the same draws. ``train.source_jitter``: with that probability the source gets a mild random change of tone and colour (exposure, contrast,
+saturation, warmth, tint) before the program of the record is applied, so the teacher's target is exact for the changed source and the model meets every command on photos of
+many tonalities. ``train.prompt_noise``: with that probability the command is typed differently (case, a full stop or an exclamation mark, a polite or filler opening). Neither
+touches the validation records.
 """
 import hashlib
 import json
@@ -143,23 +151,40 @@ def run_imagemagick(program, x):
 # ------------------------------------------------------------------------------------------------------------------ one sample
 class Builder:
     """Makes the pictures and the tensors of a record: what ``imgdata.prepare`` writes to a cache and ``CacheDataset`` builds from it, in memory and on demand."""
-    def __init__(self, cfg, tokenizer, hasher, vhasher, codec, radio, crop, device, engine='lab', empty_scene=0.0):
+    def __init__(self, cfg, tokenizer, hasher, vhasher, codec, radio, crop, device, engine='lab', empty_scene=0.0, prompt_noise=0.0):
         self.cfg, self.tokenizer, self.hasher, self.vhasher = cfg, tokenizer, hasher, vhasher
         self.codec, self.radio, self.crop, self.device, self.engine, self.empty_scene = codec, radio, tuple(crop), torch.device(device), engine, empty_scene
+        self.prompt_noise = prompt_noise
+        self._recent, self._lock = {}, threading.Lock()                                  # the last crops encoded: the records of a photo that is cut the same way share one
 
     @torch.no_grad()
-    def source(self, path, sha):
-        """The source cut to the crop: its latents, features, statistics. The file is read once and its hash checked."""
+    def source(self, path, sha, offset=(0.5, 0.5), jitter=None):
+        """The source cut to the crop at ``offset`` (the centre by default; ``imgdata.cover_box``): its latents, features, statistics. ``jitter``: a program of the teacher (``random_jitter``)
+        applied to the cut picture, so that everything below, the teacher's result included, is made from the changed source. The file is read and its hash checked once per crop; the
+        last few crops are kept, so the records of a photo that has nothing to cut off (or that sit at the same corner, unchanged) share one encoding."""
         from PIL import Image
+        with Image.open(path) as image:
+            corner = ID.cover_box(image.size, *self.crop, offset)[1]
+        key = (sha, corner, None if jitter is None else tuple((op.name, op.value) for op in jitter.ops))
+        with self._lock:
+            hit = self._recent.get(key)
+        if hit is not None:
+            return hit
         if sha256_file(path) != sha:
             raise ValueError(f'{path} is not the photo of the manifest (its hash changed)')
-        x = ID.cover_crop(Image.open(path), *self.crop)
+        x = ID.cover_crop(Image.open(path), *self.crop, offset)
+        if jitter is not None:
+            x = np.rint(np.clip(T.execute(jitter, x), 0, 1) * 255) / 255.0                          # back on the 8-bit grid, as any picture the model is given
         x_t = torch.from_numpy(x).permute(2, 0, 1)[None].float().to(self.device)
         z_x, grid = self.codec.encode(x_t * 2 - 1)
-        out = {'x': x, 'grid': grid, 'z_x': z_x[0].half().cpu().numpy(), 'stats': P.image_stats(x)}
+        out = {'x': x, 'grid': grid, 'corner': corner, 'z_x': z_x[0].half().cpu().numpy(), 'stats': P.image_stats(x)}
         if self.radio is not None:
             out['f_x'] = self.radio(x_t)[0].half().cpu().numpy()
         out['stat_ids'], out['stat_vec'] = P.stat_block_ids(out['stats']), P.stat_vector(out['stats']).astype(np.float16)
+        with self._lock:
+            self._recent[key] = out
+            while len(self._recent) > 3:
+                self._recent.pop(next(iter(self._recent)))
         return out
 
     @torch.no_grad()
@@ -183,6 +208,8 @@ class Builder:
         fields = dict(record['prompts'][variant % len(record['prompts'])])
         if rng is not None and rng.random() < self.empty_scene:
             fields['scene'] = ''
+        if rng is not None and self.prompt_noise and fields['edit'] and rng.random() < self.prompt_noise:
+            fields['edit'] = T.say_differently(fields['edit'], rng)
         item = {'z_x': torch.from_numpy(data['z_x'].astype(np.float32)), 'z_y': torch.from_numpy(data['z_y'].astype(np.float32)),
                 'stat_vec': torch.from_numpy(data['stat_vec'].astype(np.float32)), 'y_stats': torch.from_numpy(data['y_stats'].astype(np.float32)),
                 'y_img': torch.from_numpy(data['y_img']).permute(2, 0, 1)}
@@ -211,7 +238,8 @@ class ItemList(torch.utils.data.Dataset):
 class SftStream:
     """The training batches of a manifest, made from a sliding pool in memory (see the module). ``train`` records are those of the training sources (the combinations held out
     for the composition test are left out); ``validation(n)`` the fixed set of the validation sources."""
-    def __init__(self, manifest, builder, validation_fraction=0.02, pool=100, rotate=4, batch_size=2, seed=0, photos=None, lookahead=16, log=print):
+    def __init__(self, manifest, builder, validation_fraction=0.02, pool=100, rotate=4, batch_size=2, seed=0, photos=None, lookahead=16, log=print, random_crop=True, source_jitter=0.0):
+        self.random_crop, self.source_jitter = random_crop, source_jitter
         self.header, records = read_manifest(manifest)
         info = json.loads(index_path(manifest).read_text())
         self.root = Path(photos) if photos else Path(info['root'])
@@ -234,7 +262,6 @@ class SftStream:
         self.stage = self.header['stage']
         self._lock = threading.Condition()
         self._entries, self._want, self._floor, self._error, self._stop = {}, 0, 0, None, False
-        self._sources = {}                                                          # the last sources encoded: the records of a source come together
         self._epoch_orders = {}
         self._thread = None
 
@@ -270,16 +297,24 @@ class SftStream:
     def path_of(self, sha):
         return self.root / self.files[sha]
 
-    def source_of(self, sha):
-        if sha not in self._sources:
-            if len(self._sources) >= 3:
-                self._sources.pop(next(iter(self._sources)))
-            self._sources[sha] = self.builder.source(self.path_of(sha), sha)
-        return self._sources[sha]
+    def offset_at(self, position):
+        """Where the crop of the record at a position sits in what the photo overflows it by: the centre, or with ``random_crop`` a point drawn by ``rng(seed, 3, position)``. The
+        position is in the infinite order, so a record that comes again in the next epoch is cut elsewhere, and the same position is always cut the same way."""
+        if not self.random_crop:
+            return (0.5, 0.5)
+        u, v = np.random.default_rng([self.seed, 3, position]).random(2)
+        return (float(u), float(v))
+
+    def jitter_at(self, position):
+        """The change of tone and colour of the source of the record at a position (``teacher.random_jitter``), with the probability ``source_jitter``, else None: a function of
+        ``(seed, position)``. The validation records are never changed."""
+        rng = np.random.default_rng([self.seed, 4, position])
+        return T.random_jitter(rng) if rng.random() < self.source_jitter else None
 
     def build(self, position):
         record = self.record_at(position)
-        return self.builder.entry(record, self.source_of(record['source']))
+        source = self.builder.source(self.path_of(record['source']), record['source'], self.offset_at(position), self.jitter_at(position))
+        return self.builder.entry(record, source)
 
     def _work(self):
         position = 0
