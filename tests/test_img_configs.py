@@ -33,9 +33,9 @@ def test_config_loads_round_trips_and_has_a_train_section(path):
     assert section['crop'][0] % 16 == 0 and section['optim'] in ('adamw', 'muon', 'adamwqat') and 0 <= section['warmup'] < section['steps']
 
 
-MILLIONS = {'v0id-img-test': 4, 'v0id-img-ref': 141, 'v0id-img-125m-a35m': 121, 'v0id-img-250m-a60m': 237, 'v0id-img-500m-a100m': 509, 'v0id-img-1b-a170m': 1050,
-            'v0id-img-2b5-a250m': 2570}                                                 # parameters with D = 1152 (docs/config.md)
-ACTIVE = {'v0id-img-125m-a35m': 32, 'v0id-img-250m-a60m': 57, 'v0id-img-500m-a100m': 102, 'v0id-img-1b-a170m': 161, 'v0id-img-2b5-a250m': 258}      # millions met by a token in an iteration
+MILLIONS = {'v0id-img-test': 4, 'v0id-img-ref': 141, 'v0id-img-125m-a35m': 121, 'v0id-img-250m-a60m': 236, 'v0id-img-500m-a100m': 508, 'v0id-img-1b-a170m': 1047,
+            'v0id-img-2b5-a250m': 2558}                                                 # parameters with D = 1152 (docs/config.md)
+ACTIVE = {'v0id-img-125m-a35m': 32, 'v0id-img-250m-a60m': 57, 'v0id-img-500m-a100m': 101, 'v0id-img-1b-a170m': 160, 'v0id-img-2b5-a250m': 254}      # millions met by a token in an iteration
 SMALL = 130                                                                    # the configs up to this many millions take a step here; the others are built on the meta device
 
 

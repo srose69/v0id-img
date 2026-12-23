@@ -33,6 +33,7 @@ struct BlockArgs {
   int loops;                                 // the iterations of this call
   const void* loop_mod[kMaxIterations];      // [B, 3, D] of every iteration
   const float* loop_temb[kMaxIterations];    // [B, D] float of every iteration
+  const float* loop_rot[kMaxIterations];     // [B, D / 2, 2] float of every iteration: cos, sin of the angle by which the router turns every pair of channels
   const void* dw_in; const void* dw_out;     // the taps [9, D]
   const void* sh_up; const void* sh_down;    // the shared expert [rows, D], [D, h]
   const float* router_w;                     // [iterations, 3 D, E]
@@ -93,6 +94,20 @@ __global__ void scale_read_k(T* x, T* scaled, const float* scale, const float* i
     const float v = float(x[i]) * inv[(i / D) / N];
     x[i] = T(v);
     scaled[i] = T(scale[i % D] * v);
+  }
+}
+
+// out[row, 2p], out[row, 2p + 1] = the pair (x[row, 2p], x[row, 2p + 1]) turned by the angle of its pair p at the item of the row: cs[b, p] = (cos, sin). To float.
+template <class T>
+__global__ void spin_k(const T* x, const float* cs, float* out, int D, int N, size_t rows) {
+  const size_t pairs = rows * (D / 2);
+  for (size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x; i < pairs; i += size_t(gridDim.x) * blockDim.x) {
+    const size_t row = i / (D / 2);
+    const int p = int(i % (D / 2));
+    const float* angle = cs + ((row / N) * (D / 2) + p) * 2;
+    const float even = float(x[row * D + 2 * p]), odd = float(x[row * D + 2 * p + 1]);
+    out[row * D + 2 * p] = angle[0] * even - angle[1] * odd;
+    out[row * D + 2 * p + 1] = angle[1] * even + angle[0] * odd;
   }
 }
 
@@ -352,7 +367,7 @@ int body(cudaStream_t s, const BlockArgs* args, int kind_, int D_, int H_, int H
   int* prev = idx + rows * K;                                                                  // the experts of the previous iteration
   float* wgt = static_cast<float*>(w.wgt.get(rows * K * sizeof(float)));
   float* logits = static_cast<float*>(w.logits.get(rows * E4 * sizeof(float)));
-  float* ufloat = std::is_same<T, float>::value ? nullptr : static_cast<float*>(w.ufloat.get(rows * D * sizeof(float)));
+  float* ufloat = static_cast<float*>(w.ufloat.get(rows * D * sizeof(float)));                 // the input of the router: the tokens turned by the rotation of the time
   float* state = rho ? static_cast<float*>(w.state.get(rows * rho * state_n * sizeof(float))) : nullptr;
   for (int r = 1; r <= a.loops; ++r) {
     const int slot = a.slot_loop0 + std::min(r, a.max_loops) - 1;
@@ -395,19 +410,15 @@ int body(cudaStream_t s, const BlockArgs* args, int kind_, int D_, int H_, int H
       }
     }
     // the router
-    const float* uf = ufloat ? (cast<T, float>(s, u, ufloat, rows * D), ufloat) : reinterpret_cast<const float*>(u);
     const int slot_r = std::min(r, a.iterations) - 1;
-    const float* rw = a.router_w + size_t(slot_r) * 3 * D * E;
-    gemm_nn_f32(s, E, int(rows), D, rw, E, uf, logits, E4, 0.f);
+    const float* rw = a.router_w + size_t(slot_r) * 2 * D * E;
+    spin_k<T><<<blocks_for(rows * (D / 2)), kThreads, 0, s>>>(u, a.loop_rot[r - 1], ufloat, D, N, rows);
+    gemm_nn_f32(s, E, int(rows), D, rw, E, ufloat, logits, E4, 0.f);
     if (r > 1 && rho > 0) {
-      float* rf = std::is_same<T, float>::value ? nullptr : static_cast<float*>(w.read_float.get(rows * D * sizeof(float)));
-      const T* rd = static_cast<const T*>(w.read.get(rows * D * sizeof(T)));
-      const float* rff = rf ? (cast<T, float>(s, rd, rf, rows * D), rf) : reinterpret_cast<const float*>(rd);
-      gemm_nn_f32(s, E, int(rows), D, rw + size_t(D) * E, E, rff, logits, E4, 1.f);
+      float* rf = static_cast<float*>(w.read_float.get(rows * D * sizeof(float)));
+      spin_k<T><<<blocks_for(rows * (D / 2)), kThreads, 0, s>>>(static_cast<const T*>(w.read.get(rows * D * sizeof(T))), a.loop_rot[r - 1], rf, D, N, rows);
+      gemm_nn_f32(s, E, int(rows), D, rw + size_t(D) * E, E, rf, logits, E4, 1.f);
     }
-    float* tbe = static_cast<float*>(w.tb_router.get(size_t(B) * E * sizeof(float)));
-    gemm_nn_f32(s, E, B, D, rw + size_t(2) * D * E, E, temb, tbe, E, 0.f);
-    add_rows_k<<<blocks_for(rows * E), kThreads, 0, s>>>(logits, tbe, E4, E, N, rows);
     route<Ec, Kc, Mc>(s, logits, E4, a.router_bias + size_t(slot_r) * E4, r == 1 ? nullptr : prev, idx, wgt, int(rows), E, K, min_new);
     // the experts and the gated residual
     T* z = need_z ? static_cast<T*>(w.z.get(rows * D * sizeof(T))) : nullptr;

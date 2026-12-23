@@ -1,6 +1,8 @@
 """The router and the experts of the inner loop.
 
-Time is explicit in the router: l = [u; read_{r-1}; temb] W_rt^(r), a router and a selection bias of their own for every iteration r (the
+Time is explicit in the router, as a rotation: l = [R u; R read_{r-1}] W_rt^(r), where R is the element of SO(2)^(d/2) that turns the pairs of channels by the angles
+omega_i sigma + phi_out[ro]_i + phi_in[r]_i (model.rotation): the time does not add a term, it changes the direction in which the token is read, so the choice of an expert is a function of
+the token and the time together and the time cannot make it independent of the token. A router and a selection bias of their own for every iteration r (the
 experts are shared). The logits of a token are normalised over the experts, s = l / rms(l), so their scale cannot run away: the experts are
 chosen by s + bias, and the weights are the softmax of s over the chosen set, multiplied by k (no weight can saturate to 0 or 1 and take the
 gradient of the others with it). From the second iteration on, at least ``min_new`` experts of a token's set must be new: not in the set of
@@ -14,6 +16,14 @@ from .experts import make_expert
 ROUTER_EPS = 1e-6                    # added to the mean square of the logits before the root
 
 
+def spin(x, rot):
+    """x [B, N, d] -> float32, the pairs of channels (2i, 2i + 1) rotated by the angles whose cos and sin are ``rot`` [B, d / 2] (as RoPE rotates a head by its position)."""
+    cos, sin = rot[0][:, None, :], rot[1][:, None, :]
+    pairs = x.float().reshape(*x.shape[:-1], -1, 2)
+    even, odd = pairs[..., 0], pairs[..., 1]
+    return torch.stack([cos * even - sin * odd, sin * even + cos * odd], -1).reshape(x.shape)
+
+
 def normalize_logits(logits):
     """s = l / sqrt(mean_e(l^2) + eps) over the last dimension (float32)."""
     return logits * torch.rsqrt(logits.pow(2).mean(-1, keepdim=True) + ROUTER_EPS)
@@ -24,7 +34,7 @@ class IterMoE(nn.Module):
         super().__init__()
         self.experts_n, self.top_k, self.min_new, self.iterations = ffn.experts, ffn.top_k, ffn.min_new, iterations
         self.bias_rate = ffn.router_bias_lr
-        self.router_weight = nn.Parameter(torch.randn(iterations, 3 * dim, ffn.experts) * 0.02)       # W_rt^(r), FP32
+        self.router_weight = nn.Parameter(torch.randn(iterations, 2 * dim, ffn.experts) * 0.02)       # W_rt^(r) = [W_u; W_r], FP32
         self.experts = nn.ModuleList([make_expert(ffn.kind, dim, ffn.hidden, mem_dim) for _ in range(ffn.experts)])
         self.offset_scale = nn.Parameter(weak_(torch.empty(ffn.experts, dim), weak_std))               # a_e
         self.offset_shift = nn.Parameter(weak_(torch.empty(ffn.experts, dim), weak_std))               # c_e
@@ -38,18 +48,18 @@ class IterMoE(nn.Module):
         """The router (and bias) of iteration r (1-based); iterations beyond the trained ones use the last."""
         return min(r, self.iterations) - 1
 
-    def logits(self, u, read, temb, r):
-        """The pre-activations of the router [B, N, E] in float32: [u; read; temb] W_rt^(r)."""
+    def logits(self, u, read, rot, r):
+        """The pre-activations of the router [B, N, E] in float32: [R u; R read] W_rt^(r), R the rotation of the time (``rot``: its cos and sin, [B, d / 2] each)."""
         w = self.router_weight[self.slot(r)].float()
         d = self.dim
-        logits = u.float() @ w[:d] + temb.float()[:, None, :] @ w[2 * d:]
+        logits = spin(u, rot) @ w[:d]
         if read is not None:
-            logits = logits + read.float() @ w[d:2 * d]
+            logits = logits + spin(read, rot) @ w[d:]
         return logits
 
-    def affinity(self, u, read, temb, r):
+    def affinity(self, u, read, rot, r):
         """s [B, N, E] in float32: the logits normalised over the experts."""
-        return normalize_logits(self.logits(u, read, temb, r))
+        return normalize_logits(self.logits(u, read, rot, r))
 
     def observe(self, indices, r):
         """Called with the experts chosen for every token [B, N, k] of iteration r by every path (PyTorch, kernels): a place to attach a probe."""

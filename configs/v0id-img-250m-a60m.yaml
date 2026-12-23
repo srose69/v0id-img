@@ -1,4 +1,4 @@
-# 250M-A60M: 237M parameters, 57M of them met by a token in one iteration. For a 12 GB card at 512 x 288 with checkpointing by blocks (not measured);
+# 250M-A60M: 236M parameters, 57M of them met by a token in one iteration. For a 12 GB card at 512 x 288 with checkpointing by blocks (not measured);
 # runs at 1 to 2 megapixels. Ten blocks of width 768: attention in the 4th, 7th and 10th on one set of K/V (the 7th and 10th read those of the 4th),
 # the rest local (depthwise 3 x 3 with dilations 1, 2, 4, the SSM state, both memories). SwiGLU in the first block and the attention blocks,
 # SwiGLU and SwiMGLU alternate between them. Four streams, `static` mixing, dynamic `mhc` in blocks 1, 5, 10.

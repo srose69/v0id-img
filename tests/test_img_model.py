@@ -182,7 +182,7 @@ def test_min_new_experts_each_iteration():
         u = torch.randn(3, 40, cfg.dim)
         previous = None
         for r in (1, 2, 3, 4):
-            rho = moe.affinity(u + r, None, torch.randn(3, cfg.dim), r)
+            rho = moe.affinity(u + r, None, turn(torch.rand(3, cfg.dim // 2) * 6.28), r)
             idx, w = moe.choose(rho, r, previous)
             assert idx.shape == (3, 40, ffn.top_k) and (idx[..., 0:1] != idx[..., 1:2]).all()       # k distinct experts
             if previous is not None:
@@ -244,12 +244,29 @@ def test_router_bias_balances_each_iteration_separately():
 def test_router_uses_time_and_history():
     cfg = load_config(PATH)
     moe = IterMoE(cfg.dim, cfg.blocks[0].ffn, 3, None, 0.02).eval()
-    u, read, temb = torch.randn(2, 7, cfg.dim), torch.randn(2, 7, cfg.dim), torch.randn(2, cfg.dim)
-    base = moe.affinity(u, read, temb, 2)
-    assert not torch.allclose(base, moe.affinity(u, read, temb + 1, 2))                               # time
-    assert not torch.allclose(base, moe.affinity(u, read * 0, temb, 2))                               # the state read of the previous iteration
-    assert not torch.allclose(base, moe.affinity(u, read, temb, 1))                                   # a router of its own per iteration
-    assert torch.equal(moe.affinity(u, read, temb, 3), moe.affinity(u, read, temb, 9))                # beyond the trained ones: the last router
+    u, read, angles = torch.randn(2, 7, cfg.dim), torch.randn(2, 7, cfg.dim), torch.rand(2, cfg.dim // 2) * 6.28
+    base = moe.affinity(u, read, turn(angles), 2)
+    assert not torch.allclose(base, moe.affinity(u, read, turn(angles + 1), 2))                       # time
+    assert not torch.allclose(base, moe.affinity(u, read * 0, turn(angles), 2))                       # the state read of the previous iteration
+    assert not torch.allclose(base, moe.affinity(u, read, turn(angles), 1))                           # a router of its own per iteration
+    assert torch.equal(moe.affinity(u, read, turn(angles), 3), moe.affinity(u, read, turn(angles), 9))      # beyond the trained ones: the last router
+
+
+def turn(angles):
+    """The rotation of the time for given angles [B, d / 2]: (cos, sin)."""
+    return angles.cos(), angles.sin()
+
+
+def test_the_time_rotates_the_token_and_keeps_its_length_and_the_rotations_compose():
+    from model.moe import spin
+    torch.manual_seed(0)
+    x = torch.randn(3, 11, 16)
+    a, b = torch.rand(3, 8) * 6.28, torch.rand(3, 8) * 6.28
+    torch.testing.assert_close(spin(x, turn(a)).norm(dim=-1), x.norm(dim=-1))                         # SO(2): the length of the token does not change
+    torch.testing.assert_close(spin(spin(x, turn(a)), turn(b)), spin(x, turn(a + b)), atol=1e-5, rtol=1e-5)      # the angles add
+    torch.testing.assert_close(spin(x, turn(torch.zeros(3, 8))), x)                                  # no time, no rotation
+    pair = spin(torch.tensor([[[1.0, 0.0]]]), turn(torch.tensor([[3.14159265 / 2]])))
+    torch.testing.assert_close(pair, torch.tensor([[[0.0, 1.0]]]), atol=1e-5, rtol=0)                # a quarter turn takes (1, 0) to (0, 1)
 
 
 # ---------------------------------------------------------------------------------------------------------- experts

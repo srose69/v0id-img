@@ -52,13 +52,16 @@ P.S: I❤️⭐️
 
 **Experts and memory**
 
-- Routed experts, SwiGLU or SwiMGLU (one shared weight and four binary masks) per block; sigmoid routers with aux-loss-free balancing, one per iteration, with the time as an input.
+- Routed experts, SwiGLU or SwiMGLU (one shared weight and four binary masks) per block; routers with aux-loss-free balancing, one per iteration; their logits are normalised over the experts and the chosen
+  experts are weighed by a softmax of them, so no weight saturates.
+- **ToPE**, the time as a rotation: the noise level, the round of the outer loop and the iteration of the inner loop turn the channels of the router's input in pairs, as RoPE turns a head by its position
+  ([docs/math.md](docs/math.md) §16). Which experts a token meets depends on the token and on when it is, and the time cannot make the choice independent of the token.
 - The rule of new experts: from the second iteration at least `min_new` of a token's experts were not in the previous set.
 - An n-gram bank as a memory of the prompt: the hashes of the prompt's 2- and 3-grams give candidate slots, a router per block weighs them, the best four enter the
   experts as an addition to the value branch (`mem_proj`, so the memory can steer what passes the gate).
 - A second, visual bank: slots addressed by the n-grams of the command crossed with codes of the latent of the source token (signs of its principal components, with its
   neighbours, with the code of the frame), made once per picture. A block chooses which of the two memories it reads.
-- A low-rank SSM state carries what an iteration learned to the router of the next one.
+- A low-rank SSM state carries what an iteration learned to the next one: its read, normalised, goes to the router and, through a learned scale, into the residual.
 
 **Loops and effort**
 
@@ -168,8 +171,8 @@ The paths of the models, of the cache, of the tokenizer and of the run folder ca
 `out`) and then dropped from the commands; a flag wins. The editing scripts (`edit_img.py`, `chat.py`, `serve.py`) read no YAML: they take `--vae` and `--radio`.
 
 The experts can start from a donor, a mixture of experts of SwiGLU experts (DSMoE), instead of from noise. `fetch.py` downloads the donor, the VAE it was trained with and its code;
-`--capture-donor` runs the donor over your photos and writes the experts and the tokens each of them received; `--init-donor` turns that into the starting checkpoint
-(the donor must be at least as wide as the model: DSMoE-B is 768 wide):
+`--capture-donor` runs the donor over your photos and writes the experts and the tokens each of them received; `--init-donor` turns that into the starting checkpoint, with every
+transplanted expert written for the unit-rms inputs of the trunk and brought to the output range of a fresh one (the donor must be at least as wide as the model: DSMoE-B is 768 wide):
 
 ```bash
 pip install -r requirements-donor.txt && python fetch.py donor-b donor
@@ -292,10 +295,10 @@ blocks:
 |---|---|---|---|
 | `v0id-img-test` | 4M | | every feature at toy size, for the tests and smoke runs |
 | `v0id-img-125m-a35m` | 121M | 32M | 8 blocks of width 512, attention in two, 2 streams: for 8 GB |
-| `v0id-img-250m-a60m` | 237M | 57M | 10 blocks of width 768, attention in three blocks on one set of K/V |
-| `v0id-img-500m-a100m` | 509M | 102M | 12 blocks of width 1024, attention in four blocks on two sets of K/V |
-| `v0id-img-1b-a170m` | 1050M | 161M | 14 blocks of width 1280, attention in five blocks, 56 experts per block |
-| `v0id-img-2b5-a250m` | 2570M | 258M | 20 blocks of width 2048 for pictures of 2K: attention in five blocks on three sets of K/V, 96 experts |
+| `v0id-img-250m-a60m` | 236M | 57M | 10 blocks of width 768, attention in three blocks on one set of K/V |
+| `v0id-img-500m-a100m` | 508M | 101M | 12 blocks of width 1024, attention in four blocks on two sets of K/V |
+| `v0id-img-1b-a170m` | 1047M | 160M | 14 blocks of width 1280, attention in five blocks, 56 experts per block |
+| `v0id-img-2b5-a250m` | 2558M | 254M | 20 blocks of width 2048 for pictures of 2K: attention in five blocks on three sets of K/V, 96 experts |
 | `v0id-img-ref` | 141M | 40M | the reference: 6 blocks, attention in the 3rd and 6th, SwiGLU experts in blocks 1, 2, 5, 6 and SwiMGLU in 3, 4, inner loop 3 with an SSM state, outer loop 2, bank |
 
 "Active" is what a token meets in one iteration. Each config of the ladder starts with a comment that says where the attention is and why, which blocks are SwiGLU and which
@@ -370,7 +373,7 @@ tests/          pytest
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                    # about 450 tests, about a minute and a half
+pytest                    # about 510 tests, about a minute and a half
 pytest tests/test_img_fused.py tests/test_img_variants.py       # the kernels and the residual / PLE / kv_from variants
 ```
 

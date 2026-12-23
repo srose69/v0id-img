@@ -26,8 +26,8 @@ latent and its C-RADIO features are added to the noisy token of the same cell, s
 convolution, a shared expert, the inner loop, a second convolution. Every sublayer is `RMSNorm(y)(1 + scale) + shift` with a shift, scale and gate that come
 from the time σ and the iteration number, and its branch is added to the state by the residual connection.
 
-**The inner loop** runs `R_in` times over the same experts. Every iteration has its own router, which sees the token, the SSM state of the previous iteration and
-the time, and must pick at least `min_new` experts that the previous iteration did not. Experts are SwiGLU or SwiMGLU (one shared weight and four binary masks)
+**The inner loop** runs `R_in` times over the same experts. Every iteration has its own router, which sees the token and the SSM state of the previous iteration turned by
+the time (ToPE: the noise level, the round and the iteration rotate the channels in pairs, as RoPE does a position; [math.md](math.md) §16), and must pick at least `min_new` experts that the previous iteration did not. Experts are SwiGLU or SwiMGLU (one shared weight and four binary masks)
 and get a read of the memory, so one expert has two heads: it reads the picture and the memory. A low-rank SSM state carries what an iteration learned to
 the router and the residual of the next one (its read is normalised, and enters the residual through a learned scale). The router normalises its logits over the experts and weighs the
 chosen ones by a softmax, so no weight saturates. **The outer loop** runs all blocks again with the same weights and the same residual; a head after every pass is supervised.

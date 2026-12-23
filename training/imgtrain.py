@@ -366,6 +366,11 @@ def train(args, cfg, section):
         raise ValueError('the init checkpoint holds NVFP4 weights; train it with --optim adamwqat')
     if init is not None:
         remap_vocab(init, tokenizer, model)
+        own = model.state_dict()
+        odd = sorted(k for k, v in init['state'].items() if k in own and own[k].shape != v.shape)
+        if odd:                                                            # a tensor of another shape (a router of an older form) keeps its start
+            print(f'--init: {len(odd)} tensors have another shape in the model and are not loaded: {odd[:4]}')
+            init['state'] = {k: v for k, v in init['state'].items() if k not in odd}
         load_weights(model, init['state'], device, strict=False)           # converts the model first when the checkpoint is NVFP4
     if model.vbank is not None and not bool(model.vbank.fitted):
         fit_visual_bank(model, train_set, section['vbank_fit'])

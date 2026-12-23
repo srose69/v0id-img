@@ -1,5 +1,6 @@
 """v0id-img: the denoiser of the editor. ``encode_prompt`` builds the prefix once per sample, ``forward`` runs the trunk on the noisy
 tokens of the target together with the source and returns the velocity of every outer iteration."""
+import math
 from dataclasses import dataclass
 from typing import Any, List, Optional
 
@@ -71,21 +72,23 @@ def index_features(count, dim, period):
 
 class _Pass:
     """What the blocks of one outer iteration share: the modulation, the time embeddings, RoPE, the prefix K/V and the memory of the bank."""
-    def __init__(self, model, temb_ro, grid, prefix, slots, inner, collect, device, memory, kernels=None, ple=None, vprep=None):
+    def __init__(self, model, temb_ro, grid, prefix, slots, inner, collect, device, memory, kernels=None, ple=None, vprep=None, sigma=None, ro=1):
         self.model, self.temb_ro, self.grid, self.prefix, self.slots, self.inner, self.collect = model, temb_ro, grid, prefix, slots, inner, collect
+        self.sigma, self.ro = sigma, ro                 # the noise level [B] and the round of the outer loop: the angles of the rotation of the router
         self.vprep = vprep                          # the rows of the visual bank selected for this sample (model/vbank.py), shared by the blocks
         self.kernels = kernels                      # model/kernels.py: the blocks run model/fused.py
         self.ple = ple or {}                        # block index -> the per-layer input [B, N, ple_dim] of the block
         self.kv_shared = {}                         # block index -> the (k, v, sink_k) a block exports to the blocks that read from it
         self.mod_all = model.modulator(temb_ro)
         self.cos, self.sin = axial_cos_sin(model.cfg.rope.axes_dims, model.cfg.rope.theta, grid_positions(*grid, device=device))
-        self._loop_temb, self._loop_mod, self._memory = {}, {}, memory
+        self._loop_temb, self._loop_mod, self._loop_rot, self._memory = {}, {}, {}, memory
 
     def prefill(self):
         """Everything the blocks share is computed before the first block runs: gradient checkpointing recomputes a block, and a cache that
         was filled inside one checkpointed block must not be read by another."""
         for r in range(1, max(block.loops(self) for block in self.model.blocks) + 1):
             self.loop_mod(r)
+            self.loop_rot(r)
         for block in self.model.blocks:
             if block.attn is not None and not block.attn.shares_kv:
                 self.kv(block)
@@ -97,6 +100,12 @@ class _Pass:
             e_in = self.model.e_in
             self._loop_temb[r] = self.temb_ro + e_in[min(r, e_in.shape[0]) - 1]
         return self._loop_temb[r]
+
+    def loop_rot(self, r):
+        """The time as a rotation (model.rotation): (cos, sin) [B, d / 2] of the angles of the pairs of channels at this noise level, round and iteration."""
+        if r not in self._loop_rot:
+            self._loop_rot[r] = self.model.rotation(self.sigma, self.ro, r)
+        return self._loop_rot[r]
 
     def loop_mod(self, r):
         if r not in self._loop_mod:
@@ -158,6 +167,12 @@ class V0IDImg(nn.Module):
         self.time_in, self.time_out = nn.Linear(256, d), nn.Linear(d, d)
         self.e_out = nn.Parameter(index_features(cfg.loops.train, d, 100.0))                 # the round of the outer loop and the iteration of the inner one: features of their
         self.e_in = nn.Parameter(index_features(self.max_loops, d, 10000.0))                 # numbers at the scale of the time itself, learned from there
+        if d % 2:
+            raise ValueError('dim must be even: the time rotates pairs of channels')
+        pairs = d // 2                                                                      # the time as an element of SO(2)^(d/2): an angle for every pair of channels
+        self.register_buffer('rot_freq', math.pi * 64.0 ** (torch.arange(pairs, dtype=torch.float32) / max(pairs - 1, 1)))     # rad per unit of sigma: from half a turn to 32 turns
+        self.rot_out = nn.Parameter(torch.rand(cfg.loops.train, pairs) * 2 * math.pi)       # the phase of a round of the outer loop, and
+        self.rot_in = nn.Parameter(torch.rand(self.max_loops, pairs) * 2 * math.pi)         # of an iteration of the inner one: angles add, the rotations compose
         self.modulator = Modulator(d, cfg.modulator.bottleneck, n_sets(self.max_loops), cfg.init.weak_std)
         self.bank = NgramBank(cfg.bank) if cfg.bank is not None else None
         self.vbank = VisualBank(cfg.vbank, channels) if cfg.vbank is not None else None
@@ -238,6 +253,12 @@ class V0IDImg(nn.Module):
     def time_embedding(self, sigma):
         return self.time_out(F.silu(self.time_in(sinusoid(sigma * 1000.0, 256).to(self.time_in.weight.dtype))))
 
+    def rotation(self, sigma, ro, r):
+        """The time of a pass as a rotation of the channels in pairs, the element of SO(2)^(d/2) that RoPE uses for a position: the angle of pair i is
+        omega_i sigma + phi_out[ro]_i + phi_in[r]_i (the three rotations commute, so the angles add). -> cos, sin [B, d / 2] in float32."""
+        angles = sigma.float()[:, None] * self.rot_freq[None] + self.rot_out[min(ro, self.rot_out.shape[0]) - 1] + self.rot_in[min(r, self.rot_in.shape[0]) - 1]
+        return angles.cos(), angles.sin()
+
     def head(self, y, temb):
         shift, scale = self.head_mod(F.silu(temb)).chunk(2, -1)
         return self.proj_out(modulate(self.readout(y), shift[:, None], scale[:, None], self.cfg.norm_eps))
@@ -282,7 +303,7 @@ class V0IDImg(nn.Module):
         velocities, signatures, memory = [], [], {}
         for ro in range(1, rounds + 1):
             temb_ro = temb + self.e_out[min(ro, self.e_out.shape[0]) - 1]
-            ctx = _Pass(self, temb_ro, grid, prefix, slots, inner, collect, noisy.device, memory, kernels, ple, vprep)
+            ctx = _Pass(self, temb_ro, grid, prefix, slots, inner, collect, noisy.device, memory, kernels, ple, vprep, sigma=sigma, ro=ro)
             ctx.prefill()
             parts = []
             for block in self.blocks:

@@ -1,4 +1,4 @@
-# 2.5B-A250M: 2.57B parameters, 258M of them met by a token in one iteration. Made for pictures of 2K (2048 x 1152 = 9216 tokens) on a card of 48 GB
+# 2.5B-A250M: 2.56B parameters, 254M of them met by a token in one iteration. Made for pictures of 2K (2048 x 1152 = 9216 tokens) on a card of 48 GB
 # or more, trained at a crop of 768 x 512 with checkpointing by blocks. Not run: the sizes and the FLOPs are those of the model
 # (`python -m model.budget`, D = 1152), the quality is not measured.
 # Twenty blocks of width 2048. Attention in five (4th, 8th, 12th, 16th, 20th) on three sets of K/V: a look at 9216 tokens costs as much as thirty

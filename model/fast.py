@@ -229,8 +229,9 @@ class FastBlock:
         a.routed_chunk_mb = ROUTED_CHUNK_MB
         for r in range(1, total + 1):
             lm, temb = ctx.loop_mod(r).to(self.dtype).contiguous(), ctx.loop_temb(r).float().contiguous()
-            keep += [lm, temb]
-            a.loop_mod[r - 1], a.loop_temb[r - 1] = lm.data_ptr(), temb.data_ptr()
+            rot = torch.stack(ctx.loop_rot(r), -1).float().contiguous()                      # [B, d / 2, 2]: cos, sin of the angle of every pair
+            keep += [lm, temb, rot]
+            a.loop_mod[r - 1], a.loop_temb[r - 1], a.loop_rot[r - 1] = lm.data_ptr(), temb.data_ptr(), rot.data_ptr()
         if block.reader is not None:
             a.mem_c, a.mem_topk, tensors = self.fill_memory(ctx)
             if tensors:
@@ -384,7 +385,7 @@ class FastBlock:
             u, _, kept = self.enter(slot, y, lm)
             temb = ctx.loop_temb(r)
             mem = self.memory(ctx, u, temb, n) if block.mem_width > 0 else None
-            logits = moe.logits(u.view(b, n, -1), None if read is None else read.view(b, n, -1), temb, r).reshape(rows, -1).contiguous()
+            logits = moe.logits(u.view(b, n, -1), None if read is None else read.view(b, n, -1), ctx.loop_rot(r), r).reshape(rows, -1).contiguous()
             idx, wgt = k.route(logits, moe.selection_bias[moe.slot(r)].float().contiguous(), None if (prev is None or r == 1) else prev, kk, min_new)
             moe.observe(idx.view(b, n, kk), r)
             need_z = self.ssm is not None and r < total

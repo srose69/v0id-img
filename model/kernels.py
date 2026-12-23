@@ -30,7 +30,7 @@ class BlockArgs(ctypes.Structure):
     """The mirror of ``BlockArgs`` of primitives/cuda/img/block.cuh: the weights of a block (set once) and what a call changes."""
     _p, _i, _f = ctypes.c_void_p, ctypes.c_int, ctypes.c_float
     _fields_ = [('y', _p), ('B', _i), ('H', _i), ('W', _i), ('sets', _p), ('delta', _p), ('slot_dw', _i), ('slot_sh', _i), ('slot_loop0', _i), ('slot_last', _i),
-                ('max_loops', _i), ('loops', _i), ('loop_mod', _p * ITERATIONS), ('loop_temb', _p * ITERATIONS), ('dw_in', _p), ('dw_out', _p), ('sh_up', _p), ('sh_down', _p),
+                ('max_loops', _i), ('loops', _i), ('loop_mod', _p * ITERATIONS), ('loop_temb', _p * ITERATIONS), ('loop_rot', _p * ITERATIONS),('dw_in', _p), ('dw_out', _p), ('sh_up', _p), ('sh_down', _p),
                 ('router_w', _p), ('router_bias', _p), ('iterations', _i), ('up', _p), ('down', _p), ('off_a', _p), ('off_c', _p), ('ssm_down', _p), ('ssm_up', _p),
                 ('ssm_b', _p), ('ssm_c', _p), ('ssm_du', _p), ('ssm_dt', _p), ('ssm_db', _p), ('ssm_A', _p), ('ssm_scale', _p), ('time_proj', _p), ('mem_k', _p), ('mem_v', _p),
                 ('mem_valid', _p), ('mem_bias', _p), ('mem_c', _i), ('mem_topk', _i), ('vq_w', _p), ('vt_w', _p), ('vv_w', _p),

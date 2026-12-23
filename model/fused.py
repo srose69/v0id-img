@@ -312,7 +312,7 @@ def inner_loop(block, y, ctx):
         u, _, kept = enter(block, slot, y, lm, ctx)
         temb = ctx.loop_temb(r)
         mem = read_memory(block, k, u, temb, ctx, n) if prep_memory else None
-        logits = moe.logits(u.view(b, n, d), None if read is None else read.view(b, n, d), temb, r)
+        logits = moe.logits(u.view(b, n, d), None if read is None else read.view(b, n, d), ctx.loop_rot(r), r)
         if ctx.collect and r <= block.block.loops.train:
             signature.append(normalize_logits(logits).softmax(-1).mean(1))
         idx, wgt = Route.apply(k, logits.reshape(rows, -1), moe.selection_bias[moe.slot(r)], None if (prev is None or r == 1) else prev, top_k, moe.min_new)

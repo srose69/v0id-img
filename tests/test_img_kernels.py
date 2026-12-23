@@ -408,7 +408,7 @@ def test_a_half_model_runs_with_kernels():
     batch16 = dict(batch, noisy=batch['noisy'].half(), source=batch['source'].half(), radio=batch['radio'].half())
     out = run(model, batch16)
     assert torch.isfinite(out).all()
-    assert (out - reference).abs().mean() / reference.abs().mean() < 0.05
+    assert (out - reference).abs().mean() / reference.abs().mean() < 0.08                      # half precision against float32: the router may choose another expert for a token whose scores are close
 
 
 def test_an_nvfp4_qat_model_runs_with_kernels():

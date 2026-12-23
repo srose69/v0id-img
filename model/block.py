@@ -148,7 +148,7 @@ class ImgBlock(nn.Module):
             u, gate, kept = self.enter(slot, y, ctx.loop_mod(r))
             temb = ctx.loop_temb(r)
             mem = self.read_memory(u, temb, prep, ctx)
-            scores = self.moe.affinity(u, read, temb, r)
+            scores = self.moe.affinity(u, read, ctx.loop_rot(r), r)
             indices, weights = self.moe.choose(scores, r, previous)
             z = self.moe.apply(u, indices, weights, mem)
             if ctx.collect and r <= self.block.loops.train:

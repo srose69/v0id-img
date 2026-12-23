@@ -1,7 +1,7 @@
 # The mathematics of v0id-img
 
 The model from end to end, with its formulas: the inputs and their encoders, the prefix, one evaluation of the trunk, the heads and the sampler that ends in the finished picture (§1); then what is
-new in it: the looped trunk and its time-conditioned experts, the state that runs through the iterations, the two n-gram memories (the text bank and **VGRAM**, the visual one), the families of residual
+new in it: the looped trunk and its time-conditioned experts (the time turns the input of the router, ToPE, §16), the state that runs through the iterations, the two n-gram memories (the text bank and **VGRAM**, the visual one), the families of residual
 connections, the per-layer embeddings and the objective (part I, §2–§10). Part II is the numerics of the implementation that are not obvious from the code: NVFP4 weights, the split of the memory
 product, the grouped GEMM, the pieces of the tokens. The config keys are in [config.md](config.md), the usage in [guide.md](guide.md).
 
@@ -172,10 +172,15 @@ For iteration `r`, with `u_r = mod_{loop_r}(y)`:
 **The router** knows the time and what the state of the previous iteration read:
 
 ```
-l_{i,e} = [u_i ; read_{r−1,i} ; temb_{ro,r}] · W_rt^{(r)}[:, e]                     W_rt^{(r)} ∈ R^{3d×E}, its own for every iteration, float32
+l_{i,e} = [ R(t) u_i ; R(t) read_{r−1,i} ] · W_rt^{(r)}[:, e]                       W_rt^{(r)} ∈ R^{2d×E}, its own for every iteration, float32
 s_{i,e} = l_{i,e} / sqrt( mean_{e'} l_{i,e'}² + 10⁻⁶ )                                the logits of a token normalised over the experts (RMSNorm, no weight)
 score   = s + b_{r,e}                                                                b: selection bias, aux-loss-free, its own for (block, iteration)
 ```
+
+`R(t)` is the rotation of the time of the pass, `t = (σ, ro, r)`: the noise level, the round of the outer loop and the number of the iteration of the inner loop (§16, **ToPE**). The experts are
+conditioned on it through the router, and that is what they are: which experts a token meets is a function of how noisy the picture is and of how far into the loops it is, so the computation is
+different at different times without being told what the time is, and the order of the iterations is part of what is chosen. The time acts on how the token is read and not as a term of its own, so
+the choice is always a function of the token and the time together. The time embedding `temb_{ro,r} = temb(σ) + e_out[ro] + e_in[r]` conditions the rest of the block (the modulation, the SSM, the memory reads).
 
 **At least `min_new` new experts.** For `r = 1`: the top-`K` of the score. For `r ≥ 2`, with `prev` the set of the previous iteration for this token:
 `new` = the best `min_new` of the experts not in `prev`, `rest` = the best `K − min_new` of the others, `S_i = new ∪ rest`; the weights are the softmax of `s` over the set, times `K`:
@@ -542,3 +547,41 @@ pass per record), and with `ρ = 4, B = 2` the steps ran at 0.34 to 0.48 images 
 **Determinism.** The order, `W_s`, the draw and the phrasing are the arithmetic above; the picture of a record is the exact teacher on the 8-bit crop of the photo (numpy, no random state but the
 seed of the grain that the program carries), encoded by the frozen VAE and C-RADIO. The batches are therefore the same at every run on the same photos up to the nondeterminism of the card's
 convolutions (the latents differ in the last bits); the hash of a photo is checked when it is read, so a changed file stops the run instead of changing the data.
+
+## 16. ToPE: the time as a rotation
+
+**ToPE** (temporal positional encoding) is to the time of a pass what RoPE is to the position of a token: the time is not added to a vector, it turns it. A pass has three coordinates of time, the noise
+level `σ ∈ (0, 1)`, the round of the outer loop `ro` and the iteration of the inner loop `r`; they enter the router (§3) as one rotation of the channels in pairs.
+
+**The group.** The `d` channels of a vector `x` are read as `P = d/2` complex numbers, `z_i = x_{2i} + i x_{2i+1}` (the pair `(2i, 2i+1)` is a point of the plane `R² ≅ C`). A rotation of the plane by `θ` is the element
+`e^{iθ}` of `SO(2)`, the matrix `[[cos θ, −sin θ], [sin θ, cos θ]]`; the time is an element of the product of `P` such groups, a torus, written as a block-diagonal matrix of `P` rotations:
+
+```
+R(θ) = diag( rot(θ_1), …, rot(θ_P) ),   (R(θ) x)_{2i, 2i+1} = rot(θ_i) (x_{2i}, x_{2i+1})
+θ_i(σ, ro, r) = ω_i σ + φ^out_{ro,i} + φ^in_{r,i}                                       ω_i = π · 64^{ i / (P−1) } rad per unit of σ
+```
+
+`ω` is fixed and geometric, from half a turn over the whole range of `σ` (the slowest pair) to 32 turns (the fastest): the slow pairs tell the coarse noise level, the fast ones tell a small difference of it, as the
+frequencies of RoPE do for positions. `φ^out` (a row per round) and `φ^in` (a row per iteration) are learned phases of `P` angles each, started uniformly on `[0, 2π)`, so that the rounds and the iterations are turned
+apart from the first step; beyond the trained numbers the last row is used. The group is abelian: `R(θ) R(θ') = R(θ + θ')`, so the three coordinates of the time compose by adding their angles, in any
+order, and `R(σ, ro, r) = R(σ) R(ro) R(r)`: the time of a pass is a product of three rotations, and a step in time is a rotation by a fixed angle, whatever the time it is made at.
+
+**In the router.** With `z_i` the pair of the token, `w_{e,i}` the pair of the column of the expert `e` in `W_u` (the read of the state has its own columns and is turned by the same `R`):
+
+```
+l_e = Σ_i Re( conj(w_{e,i}) e^{iθ_i} z_i ) + (the same for read)  =  Σ_i |w_{e,i}| |z_i| cos( θ_i + arg z_i − arg w_{e,i} )
+```
+
+or, as RoPE writes a score, `⟨R(θ) u, w_e⟩ = ⟨u, R(−θ) w_e⟩`: the expert keeps its phases `arg w_{e,i}` and the time turns the token against them. A pair fires an expert when the phase of the token, shifted by
+the time, meets the phase of the expert, so the experts take places on the circle and the time moves the token along it; which experts a token meets at a noise level is where its phases fall, and a difference `Δσ` moves
+the pair `i` by `ω_i Δσ`. Nothing in `R` depends on the token, and nothing in the token on the time.
+
+**What it does that an added term does not.** (1) `|R x| = |x|`: the time changes the direction in which the token is read and not how large it is. (2) `l` stays linear in `u`: for `u = 0` the logits are zero at every
+time, so the time can not make the choice independent of the token, and the part of a logit that the time can change is at most `|w_e||u|`, the size of the token's own part. An added term `temb · W_t` is the same for all the
+tokens of a picture, its gradient is the sum over them with one sign, and an optimizer that moves every weight by about the same step raises it far faster than the token's part (Adam), until it alone decides the
+choice. (3) The gradient is that of an isometry: through `R` it keeps its norm, to the weights `W` and to the phases `φ` alike (`∂l_e/∂φ_i = ⟨J R u, w_e⟩`, `J` the quarter turn of the pair).
+
+**Where it is not used.** The time embedding `temb` (`MLP(σ)` plus `e_out`, `e_in`) still conditions the modulation of every sublayer, the step `Δ` of the SSM and the queries of the memory reads: those scale and shift
+features. ToPE is where a choice is made. The experts themselves are not turned: the same expert on the same input gives the same output at every time, and what changes is which experts the token meets.
+
+**Cost.** `R u` is `3d` multiplications and additions a token and an iteration (the pairs are independent), `P (ro_max + r_max)` learned angles in the model and no other parameter: the router is `2d × E` weights per iteration, none of them reads `temb`. The cosines and sines of a pass are made once, `[B, P, 2]` per iteration, and the inference kernel turns `u` and the read to float with one elementwise launch before the GEMM of the router.
