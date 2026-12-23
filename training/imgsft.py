@@ -102,7 +102,7 @@ def make_manifest(photos, out, stage='sft', per_source=4, seed=0, empty_rate=Non
     for sha in sorted(files):
         rng = np.random.default_rng([seed, int(sha[:12], 16)])
         for program in ID.programs_for(rng, stage, per_source, empty_rate):
-            if engine == 'imagemagick':
+            if engine == 'imagemagick' and not T.uses_command(program):
                 try:
                     T.imagemagick_command(program, 'x', 'y')
                 except ValueError:
@@ -116,6 +116,8 @@ def make_manifest(photos, out, stage='sft', per_source=4, seed=0, empty_rate=Non
     out.parent.mkdir(parents=True, exist_ok=True)
     header = {'format': FORMAT, 'stage': stage, 'teacher': T.VERSION, 'engine': engine, 'seed': seed, 'sources': len(files), 'records': len(records),
               'validation': 'the folder val/' if by_folder else f'the hash, {validation_fraction}'}
+    if T.command_spec():
+        header['commands'] = T.command_spec()                                       # the presets that are commands: the manifest runs without the file they came from
     with out.open('w', encoding='utf-8') as stream:
         stream.write(json.dumps(header) + '\n')
         for record in records:
@@ -191,7 +193,7 @@ class Builder:
     def entry(self, record, source):
         """The pool entry of a record: the arrays of the sample (half precision, on the CPU) and the record."""
         program = T.Program.from_dict(record['program'])
-        result = run_imagemagick(program, source['x']) if self.engine == 'imagemagick' else T.execute(program, source['x'])
+        result = run_imagemagick(program, source['x']) if self.engine == 'imagemagick' and not T.uses_command(program) else T.execute(program, source['x'])
         y = np.rint(np.clip(result, 0, 1) * 255).astype(np.uint8)
         y_t = torch.from_numpy(y).permute(2, 0, 1)[None].float().to(self.device) / 255.0
         z_y, _ = self.codec.encode(y_t * 2 - 1)
@@ -241,6 +243,8 @@ class SftStream:
     def __init__(self, manifest, builder, validation_fraction=0.02, pool=100, rotate=4, batch_size=2, seed=0, photos=None, lookahead=16, log=print, random_crop=True, source_jitter=0.0):
         self.random_crop, self.source_jitter = random_crop, source_jitter
         self.header, records = read_manifest(manifest)
+        if self.header.get('commands'):
+            T.register_commands(self.header['commands'])                                   # what the manifest recorded is what is run, whatever file the presets were in
         info = json.loads(index_path(manifest).read_text())
         self.root = Path(photos) if photos else Path(info['root'])
         self.files = info['files']

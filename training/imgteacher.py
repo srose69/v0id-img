@@ -145,6 +145,35 @@ PRESETS = {
     'dramatic': [('contrast', 0.5), ('vignette', 0.5), ('saturation', -0.1), ('sharpen', 0.6)],
     'bright_airy': [('exposure', 0.5), ('fade', 0.15), ('saturation', -0.05)],
 }
+BUILTIN_PRESETS = frozenset(PRESETS)
+COMMANDS = {}                      # name -> the command line of a preset that is a program outside of this file (``register_commands``)
+
+
+def run_command(item, image):
+    """image: float [H, W, 3] sRGB -> what the command makes of it. ``item``: ``{'command': ..., 'timeout': seconds}``. The command is a template with ``{src}`` and ``{dst}``, the
+    paths of the picture (8-bit PNG) and of the result, which the command writes in any format that Pillow reads, and ``{tmp}``, an empty folder that is its own for this call (for a
+    tool that wants a folder for its settings, as darktable-cli does). It is split like a shell line and run without a shell; a call that outlasts the timeout is an error."""
+    import shlex
+    import tempfile
+    from PIL import Image
+    with tempfile.TemporaryDirectory() as folder:
+        src, dst, tmp = Path(folder) / 'src.png', Path(folder) / 'dst.png', Path(folder) / 'tmp'
+        tmp.mkdir()
+        Image.fromarray(np.rint(np.clip(image, 0, 1) * 255).astype(np.uint8)).save(src)
+        args = shlex.split(item['command'].format(src=shlex.quote(str(src)), dst=shlex.quote(str(dst)), tmp=shlex.quote(str(tmp))))
+        try:
+            subprocess.run(args, check=True, capture_output=True, timeout=item.get('timeout', 120))
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f'the command of a preset took more than {item.get("timeout", 120)} s (the key "timeout" of the preset): {" ".join(args)}') from None
+        except FileNotFoundError:
+            raise RuntimeError(f'the command of a preset is not installed: {args[0]!r}') from None
+        except subprocess.CalledProcessError as error:
+            raise RuntimeError(f'the command of a preset failed ({error.returncode}): {" ".join(args)}\n{error.stderr.decode(errors="replace")[-400:]}') from None
+        with Image.open(dst) as result:
+            out = np.asarray(result.convert('RGB')).astype(np.float64) / 255.0
+    if out.shape != image.shape:
+        raise ValueError(f'the command of a preset made a picture of {out.shape[1]} x {out.shape[0]}, the source is {image.shape[1]} x {image.shape[0]}: it must keep the size')
+    return out
 
 
 @dataclass
@@ -201,22 +230,27 @@ def execute(program, image, engine='lab'):
             raise ValueError(f'unknown component {name!r}; choose from {COMPONENTS}')
     source = srgb_to_lab(np.clip(image, 0.0, 1.0))
 
-    def run(ops):
+    def run(presets):
         lab = source.copy()
         rng = np.random.default_rng(program.seed)
-        for op in ops:
-            if op.component in program.exclude:
-                continue                       # a protected vignette, grain or sharpness is not applied at all
-            OPS[op.name][0](lab, op.params(), rng)
+        for preset in presets:
+            if preset in COMMANDS:             # a preset that is a command: what it makes of the picture so far
+                lab = srgb_to_lab(np.clip(run_command(COMMANDS[preset], lab_to_srgb(lab)), 0.0, 1.0))
+                continue
+            for op in _steps(program, preset):
+                if op.component not in program.exclude:                        # a protected vignette, grain or sharpness is not applied at all
+                    OPS[op.name][0](lab, op.params(), rng)
+        for op in program.ops:
+            if op.component not in program.exclude:
+                OPS[op.name][0](lab, op.params(), rng)
         return lab
 
     if program.identity:
         return np.clip(image, 0.0, 1.0)
-    extra = program.ops
     if len(program.presets) == 2:
-        lab = (1 - program.blend) * run(_steps(program, program.presets[0]) + extra) + program.blend * run(_steps(program, program.presets[1]) + extra)
+        lab = (1 - program.blend) * run(program.presets[:1]) + program.blend * run(program.presets[1:])
     else:
-        lab = run([step for preset in program.presets for step in _steps(program, preset)] + extra)
+        lab = run(program.presets)
     if 'brightness' in program.exclude:
         lab[..., 0] = source[..., 0]
     if 'color' in program.exclude:
@@ -277,6 +311,63 @@ PRESET_TEXTS = {
         'ru': ['светлый воздушный вид', 'подними экспозицию, чтобы стало мягче и легче'],
         'short': {'en': 'bright airy light', 'ru': 'светлый воздушный тон'}},
 }
+# ------------------------------------------------------------------------------------------------------------------ presets that are commands
+_SPECS = {}
+
+
+def register_commands(spec):
+    """Adds presets that are commands to the teacher, next to the ones of this file. ``spec``: ``{name: {'command': ..., 'timeout': ..., 'en': [...], 'ru': [...], 'short': {...}}}``:
+    the command has ``{src}`` and ``{dst}`` (and may use ``{tmp}``), ``timeout`` is in seconds (120); ``en`` (two phrasings at least, three to five are better) and ``ru`` (one at least, two are better) are what a person says for the look, ``short``
+    (optional) a short name of it for the texts that combine presets. They are sampled, blended and said like any preset; a protected brightness or colour is restored after
+    them (they have no other components). -> the normalised spec, to be written into a manifest."""
+    import re
+    normal = {}
+    for name, item in spec.items():
+        if not re.fullmatch(r'[a-z][a-z0-9_]*', name) or name in BUILTIN_PRESETS:
+            raise ValueError(f'preset {name!r}: a name of lower case letters, digits and underscores, not one of {sorted(BUILTIN_PRESETS)}')
+        command = item.get('command')
+        if not isinstance(command, str) or '{src}' not in command or '{dst}' not in command:
+            raise ValueError(f'preset {name!r}: "command" is a line with {{src}} and {{dst}}')
+        en, ru = list(item.get('en') or []), list(item.get('ru') or [])
+        if len(en) < 2 or len(ru) < 1 or not all(isinstance(t, str) and t.strip() for t in en + ru):
+            raise ValueError(f'preset {name!r}: say what it is, in "en" (two phrasings at least) and "ru" (one at least)')
+        short = {lang: str((item.get('short') or {}).get(lang) or texts[0]) for lang, texts in (('en', en), ('ru', ru))}
+        timeout = item.get('timeout', 120)
+        if not isinstance(timeout, (int, float)) or timeout <= 0:
+            raise ValueError(f'preset {name!r}: "timeout" is a number of seconds')
+        normal[name] = {'command': command, 'timeout': timeout, 'en': en, 'ru': ru, 'short': short}
+    for name, item in normal.items():
+        COMMANDS[name], PRESETS[name] = {'command': item['command'], 'timeout': item['timeout']}, []
+        PRESET_TEXTS[name] = {'en': item['en'], 'ru': item['ru'], 'short': item['short']}
+        _SPECS[name] = item
+    return normal
+
+
+def load_presets(path):
+    """Reads the file of presets (``presets:`` and under it a name for each, see ``register_commands``) and registers them. -> the normalised spec."""
+    import yaml
+    data = yaml.safe_load(Path(path).read_text(encoding='utf-8')) or {}
+    if not isinstance(data.get('presets'), dict) or not data['presets']:
+        raise ValueError(f'{path}: a file with "presets:" and a name for each preset under it')
+    return register_commands(data['presets'])
+
+
+def unregister_commands():
+    """Removes the presets that are commands (the teacher is as it is without them)."""
+    for name in list(_SPECS):
+        COMMANDS.pop(name, None), PRESETS.pop(name, None), PRESET_TEXTS.pop(name, None)
+    _SPECS.clear()
+
+
+def command_spec():
+    """The presets that are commands and are registered now (what a manifest keeps, so that it can be run without the file)."""
+    return dict(_SPECS)
+
+
+def uses_command(program):
+    return any(name in COMMANDS for name in program.presets)
+
+
 # ------------------------------------------------------------------------------------------------------------------ augmentations
 JITTER_OPS = {'exposure': (-1.0, 1.0), 'contrast': (-0.4, 0.4), 'saturation': (-0.5, 0.5), 'warmth': (-0.5, 0.5), 'tint': (-0.4, 0.4)}       # what the exposure and the white balance of two shots of one scene differ by
 
@@ -422,6 +513,8 @@ def is_held_out(program, share=0.2):
 def imagemagick_command(program, source, target):
     """The ``convert`` command line for the operations of a program that ImageMagick has (saturation, contrast, exposure): a preset made only
     of these, or extra operations of these kinds. Raises ValueError for anything else (use the exact teacher)."""
+    if uses_command(program):
+        raise ValueError('a preset that is a command is run as it is: the exact teacher does it')
     ops = [step for preset in program.presets[:1] for step in _steps(program, preset)] + program.ops
     args = ['convert', str(source)]
     for op in ops:
@@ -457,3 +550,31 @@ def write_pair(directory, name, source, program, lang, variant=0):
     with (directory / 'manifest.jsonl').open('a', encoding='utf-8') as f:
         f.write(json.dumps(record, ensure_ascii=False) + '\n')
     return record
+
+
+# ------------------------------------------------------------------------------------------------------------------ a check of a command
+def main(argv=None):
+    """``python -m training.imgteacher PRESETS.yaml NAME PICTURE RESULT.png``: runs one preset of the file on one picture, as the teacher would, and says what it took and what it
+    changed: the check of a command before it is made into data."""
+    import argparse
+    import time
+    from PIL import Image
+    p = argparse.ArgumentParser(description=main.__doc__)
+    p.add_argument('presets', type=Path), p.add_argument('name'), p.add_argument('picture', type=Path), p.add_argument('result', type=Path)
+    args = p.parse_args(argv)
+    spec = load_presets(args.presets)
+    if args.name not in spec:
+        raise SystemExit(f'{args.name!r} is not in {args.presets}: {sorted(spec)}')
+    from .imgdata import flatten
+    with Image.open(args.picture) as image:
+        x = np.asarray(flatten(image)).astype(np.float64) / 255.0
+    started = time.time()
+    y = execute(Program(presets=[args.name]), x)
+    Image.fromarray(np.rint(np.clip(y, 0, 1) * 255).astype(np.uint8)).save(args.result)
+    lx, ly = srgb_to_lab(x), srgb_to_lab(y)
+    print(f'{args.name}: {x.shape[1]} x {x.shape[0]} in {time.time() - started:.2f} s -> {args.result}; mean change of L* {np.abs(ly[..., 0] - lx[..., 0]).mean():.1f}, '
+          f'of the colour {np.abs(ly[..., 1:] - lx[..., 1:]).mean():.1f} (0 would mean the command did nothing)')
+
+
+if __name__ == '__main__':
+    main()

@@ -89,6 +89,40 @@ larger `rotate` builds records that are never drawn), so the whole dataset passe
 the records (the sources shuffled every epoch, the records of a source together), the window of the pool at a batch, which records a batch takes, which phrasing of the command each takes
 and whether its caption is dropped. The same manifest, photos and seed give the same batches at every step, so a run can be repeated or started from the middle of the stream without
 storing anything; the photo is checked against its hash when it is read. The validation set is the fixed records of the validation photos (the first phrasing, no dropout), made once.
+**Your own presets.** A preset can be a command: any program that takes a picture and writes another of the same size (ImageMagick, a LUT through ffmpeg, a script of your own). Describe them in a
+file and give it to `--presets FILE` (or `train.presets`) of `--make-manifest` (or `--prepare`):
+
+```yaml
+presets:
+  my_film:
+    command: "magick {src} -modulate 100,120 -sigmoidal-contrast 3,50% {dst}"      # {src}: the picture (8-bit PNG), {dst}: where the command writes the result, any format Pillow reads
+    en: ["my film look", "apply my film look", "film look with a bit more colour"]    # what a person says for it: two phrasings at least, three to five are better
+    ru: ["мой плёночный вид", "примени мой плёночный лук"]                           # one at least, two are better
+    short: {en: "my film look", ru: "мой плёночный вид"}                              # optional: a name for the texts that combine presets (default: the first phrasing)
+```
+
+The line of a command for the usual tools (`python -m training.imgteacher FILE NAME picture.png result.png` runs one preset on one picture and says what it took and changed: check a command with it before
+it makes data):
+
+| tool | `command` |
+|---|---|
+| ImageMagick (`apt install imagemagick`; `convert` in version 6) | `magick {src} -modulate 100,120 -sigmoidal-contrast 3,50% {dst}` |
+| FFmpeg, a `.cube` LUT (`apt install ffmpeg`) | `ffmpeg -y -v error -i {src} -vf lut3d=file=/path/look.cube {dst}` |
+| G'MIC (`apt install gmic`) | `gmic {src} -blur 1.5 -o {dst}` (any G'MIC commands between the two) |
+| darktable, an `.xmp` style (`apt install darktable`) | `darktable-cli {src} /path/look.xmp {dst} --core --configdir {tmp}/dt --library :memory:` |
+| a script of yours, in any language | `python /path/look.py {src} {dst}` |
+
+All four are run by the tests (tests/test_img_presets.py). darktable applies nothing to a picture that is not a raw file unless an `.xmp` says so, so give it one: without it the result is the source.
+`{tmp}` is an empty folder of its own for the call (darktable wants one for its settings, and two calls at once must not share it). A tool that takes seconds to start (darktable does) is
+not a problem in the steady state: a record is made per batch, and a batch takes longer; it only makes the first fill of the pool slower, which is a hundred records. Adobe Photoshop `.jsx` scripts run
+only inside Photoshop (Windows, macOS): the command can be a wrapper that calls it on a machine that has it (`ssh host photoshop-wrapper {src} {dst}`), as long as it writes the picture to `{dst}`.
+
+A command preset is sampled, blended with another preset, followed by operations, weakened by a strength and said in a prompt like the built-in ones; the phrasings are yours, because the teacher cannot
+read what a command does (write them from what the command does, not from its pictures). The command runs without a shell, once per record that has it (the source goes to it as an 8-bit PNG), with
+`timeout` seconds at most (120, a key of the preset); the result is taken into Lab, so a protected brightness or colour is put back after it (it has no other components to protect). It must keep the size of the picture and make
+the same result for the same picture. The manifest keeps the commands and their phrasings in its first line, so training from a manifest needs neither the file nor the flag; what the manifest
+says is what is run. `--engine imagemagick` keeps the programs that are commands (they run as they are) next to the ones that ImageMagick has a command for.
+
 **The crop** is 512 × 288 by default (`train.crop`; a token grid of 18 × 32, so that the samples of a batch have one shape and the step fits in memory), and the photo is scaled to cover it. What
 overflows is cut: not at the centre, but at a point drawn from `(seed, position)` (`train.random_crop`, on by default; `--no-random-crop` for the centre), so that a record which comes
 again in the next epoch shows another part of a portrait or a very wide photo, and the validation set stays at the centre. A record is encoded for its own crop; records of a photo that

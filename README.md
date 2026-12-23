@@ -6,6 +6,10 @@ v0id-img reads the source picture with a frozen VAE and C-RADIO and draws the re
 memory that pulls different things for different prompts, an inner loop of experts and an outer loop of the whole trunk. The first task is to reproduce a
 processing (a preset, a LUT, an exposure curve) from its name; after training the teacher is not needed.
 
+**Train it on your own presets.** A preset is a command: ImageMagick, a LUT through ffmpeg, a script of yours, anything that makes one picture from another. Put it in a YAML file with what a person
+would say for it (`--presets my.yaml`), and the model learns to reproduce it from a sentence, blended with other presets, weakened, with a negation ("do not change the colors"); from then on the
+sentence is all you need. The built-in presets are lists of operations that the teacher runs exactly on Lab. See [docs/guide.md](docs/guide.md).
+
 Around it is the whole path from photos to a page you can open:
 
 - training with AdamW, Muon or 4-bit (NVFP4) quantization-aware training, on CUDA kernels with their own backward
@@ -71,7 +75,9 @@ P.S: I❤️⭐️
 
 **Data**
 
-- A teacher of operations on Lab (exposure, tone, colour, saturation, vignette, grain, sharpness, presets) run by ImageMagick, so the target is exact.
+- A teacher of operations on Lab (exposure, contrast, fade, saturation, hue, warmth, tint, split tone, vignette, grain, sharpness, and presets made of them), exact in numpy; the ones ImageMagick has can run through it (`--engine imagemagick`). The target is made, not guessed.
+- Your own presets: a preset can be a command (ImageMagick, a LUT through ffmpeg, G'MIC, darktable with an `.xmp`, a script) that you describe in a YAML file with what a person would say for it; it is sampled,
+  blended and negated like the built-in ones ([docs/guide.md](docs/guide.md), "Your own presets").
 - Commands from a grammar in two languages, with strength and a built negation: the named component of the target is fixed to the source's, and every source meets the
   same command with different negations.
 - Photos are split into train and validation before the programs and the crops are made; some combinations of commands are held out.
@@ -322,6 +328,8 @@ python serve.py runs/img/best.srs --web --open --trust-remote-code
 - **Tune a kernel.** Edit a file in `primitives/cuda/train/` or `primitives/cuda/img/`. The cache key includes their text, so the next run rebuilds. `pytest tests/test_img_fused.py` compares the result with PyTorch.
 - **Add a kernel.** Write it with its backward, add its signature to `TRAIN` in `dynamik/cuda_img.py`, wrap it in an `autograd.Function` in `model/fused.py` and add its comparison to the test.
 - **Add a block feature.** `model/` holds the PyTorch definition and `model/config.py` the config schema; the kernels take the resolved config.
+- **Add a preset of your own.** A command that makes the target from the source, in a YAML file with its phrasings: `python train.py --config $C --make-manifest photos/ --out m.jsonl --presets my.yaml`
+  (check one with `python -m training.imgteacher my.yaml NAME photo.png result.png`; [docs/guide.md](docs/guide.md)).
 - **Add an operation to the teacher.** `training/imgteacher.py`: an operation on Lab, its text in both languages and the component it belongs to for the negation.
 
 ## Contributing

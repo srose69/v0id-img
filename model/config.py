@@ -676,9 +676,9 @@ TRAIN_DEFAULTS = {
     'checkpoint': 'block', 'kernels': True, 'effort_mix': None, 'vbank_fit': 256, 'cache_in_ram': False, 'prefetch': 10, 'validation_fraction': 0.02, 'eval_every': 500, 'eval_examples': 64, 'patience': 8, 'log_every': 25, 'seed': 42,
     'threads': 2,
     'vae': None, 'radio': None, 'trust_remote_code': False, 'cache': None, 'tokenizer': None, 'out': None,
-    'manifest': None, 'photos': None, 'pool': 100, 'rotate': 1, 'random_crop': True, 'source_jitter': 0.5, 'prompt_noise': 0.3,
+    'manifest': None, 'photos': None, 'presets': None, 'pool': 100, 'rotate': 1, 'random_crop': True, 'source_jitter': 0.5, 'prompt_noise': 0.3,
 }
-PATH_KEYS = ('vae', 'radio', 'cache', 'tokenizer', 'out', 'manifest', 'photos')
+PATH_KEYS = ('vae', 'radio', 'cache', 'tokenizer', 'out', 'manifest', 'photos', 'presets')
 
 
 def _merge(defaults, given, where):

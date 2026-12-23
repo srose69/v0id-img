@@ -70,6 +70,8 @@ def parse_args(argv=None):
     p.add_argument('--log-json', action='store_true')
     p.add_argument('--manifest', type=Path, help='train from a manifest (--make-manifest): the pairs are made from a pool in memory, nothing is cached; with --build-tokenizer: its prompts join the corpus')
     p.add_argument('--photos', type=Path, help='the folder of the photos of the manifest when it is not where the manifest says')
+    p.add_argument('--presets', type=Path, help='a YAML file of your own presets, each a command that makes the target from the source (docs/guide.md): they are sampled, said and trained like the built-in ones; '
+                                                'a manifest keeps them, so --manifest needs no file')
     p.add_argument('--engine', choices=('lab', 'imagemagick'), default='lab', help='--make-manifest: lab, the exact teacher (all programs), or imagemagick (only the programs it has a command for)')
     p.add_argument('--min-side', type=int, default=0, help='--make-manifest: leave out the photos whose shorter side is under this many pixels (288 is the height of the crop)')
     for name, kind in FLAGS:
@@ -102,7 +104,7 @@ def parse_args(argv=None):
     cap.add_argument('--per-expert', type=int, default=4000, help='the most rows kept for a routed expert (the shared one keeps four times as many)')
     section = train_section(p.parse_known_args(argv)[0].config)
     p.set_defaults(**{key: section[key] for key, _ in FLAGS}, qat_scale=section['qat_scale'], crop=section['crop'], trust_remote_code=section['trust_remote_code'],
-                   **{key: section[key] for key in ('vae', 'radio', 'cache', 'tokenizer', 'manifest', 'photos') if section[key] is not None})
+                   **{key: section[key] for key in ('vae', 'radio', 'cache', 'tokenizer', 'manifest', 'photos', 'presets') if section[key] is not None})
     args = p.parse_args(argv)
     args.section = section
     if args.out is None and not (args.prepare or args.make_manifest or args.split_val or args.build_tokenizer or args.evaluate or args.init_donor or args.capture_donor):
@@ -512,6 +514,8 @@ def capture_donor(args, cfg):
 
 def main(argv=None):
     args = parse_args(argv)
+    if args.presets is not None:
+        T.load_presets(args.presets)
     cfg, section = load_config(args.config), settings(args)
     {'prepare': lambda: prepare_cache(args, cfg, section), 'make-manifest': lambda: make_manifest(args, cfg, section), 'split-val': lambda: split_val(args, cfg, section),
      'build-tokenizer': lambda: build_tokenizer(args, cfg), 'evaluate': lambda: evaluate_checkpoint(args),
