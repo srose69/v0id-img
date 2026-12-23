@@ -139,7 +139,9 @@ works with them. Reference config on an 8 GB GTX 1080, one step of the trunk at 
 too. Validation always runs the configured loops, so its numbers compare between runs.
 
 **From a donor.** `--init-donor` starts the experts from a SwiGLU mixture of experts (DSMoE): the width is cut by PCA, the neurons are chosen by importance, a
-SwiMGLU block gets the columns split between gate and value, and the output matrix is refitted on the tokens each expert got (`model/donor.py`). The donor file holds, per block,
+SwiMGLU block gets the columns split between gate and value, and the output matrix is refitted on the tokens each expert got (`model/donor.py`). The scale is set apart: the expert is written
+for inputs at unit rms (the tokens of the donor are at their own, smaller rms) and its output is brought to the rms of a freshly initialised expert, so that transplanted and untouched experts
+write in one range (the report has `input_scale` and `output_scale` per expert; [math.md](math.md) §3). The donor file holds, per block,
 the weights of its experts and the tokens each expert received. `--capture-donor DONOR_DIR --images PHOTOS` writes that file from a DSMoE donor (`training/imgcapture.py`): the photos
 go through the VAE the donor was trained with (256 x 256, centre crop), then through the donor at several noise levels (`--noise`, the unconditional class), and a hook on every
 MoE layer keeps the rows each routed expert received (`--per-expert` at most) and a sample for the shared one. The MoE layers of the donor go to the blocks at the same relative

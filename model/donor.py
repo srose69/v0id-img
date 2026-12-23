@@ -15,6 +15,14 @@ For a donor expert with ``gate G, up U [h, d_d]`` and ``down D [d_d, h]`` and ca
    fewer than 30 gets the median scalar of the others of its block.
 
 Fitting from data is needed: a fit from the weights alone does not carry over to real tokens, which are low-rank, off-centre and routed by the donor.
+
+The scale of a transplanted expert is set apart from the function it carries, in two steps, so that every expert of the trunk, transplanted or not, writes in the same range:
+
+0. the input: the tokens of the donor have their own rms ``s`` (about 0.25 after the width is cut), the trunk gives an expert inputs at unit rms. The expert is written for
+   the tokens ``x / s``: ``G' = s G``, ``U' = s U``, so that on a unit-rms input it computes what the donor computes on ``x`` (a SwiGLU is quadratic in its input: left as it is
+   the same weights would give an output ``(1 / s)^2`` times larger);
+5. the output: ``P`` is multiplied by one factor so that the output of the expert on these tokens has the rms of the output of a freshly initialised expert of the same block
+   on them. An expert that saw no tokens takes the median ``s`` of its block and unit-rms Gaussian probes for both of these.
 """
 import torch
 from torch.nn import functional as F
@@ -82,6 +90,26 @@ def fit_scalar(h_out, y):
     return float((h_out * y).sum() / h_out.square().sum().clamp_min(1e-12))
 
 
+def _rms(x):
+    return float(x.float().square().mean().sqrt())
+
+
+@torch.no_grad()
+def rebase_input(G, U, x):
+    """-> G', U', x', s: the same function on tokens at unit rms (x' = x / s, G' = s G, U' = s U)."""
+    s = max(_rms(x), 1e-12)
+    return G * s, U * s, x / s, s
+
+
+@torch.no_grad()
+def match_output(expert, tokens, target):
+    """Multiplies the output matrix of ``expert`` so that its output on ``tokens`` has the rms ``target``. -> the factor."""
+    weight = expert.down_proj.weight
+    factor = target / max(_rms(expert(tokens.to(weight))), 1e-12)
+    weight.mul_(factor)
+    return factor
+
+
 @torch.no_grad()
 def convert_expert(G, U, D, x, kind, fallback=None):
     """-> dict(weights, error, mode, scalar) for a SwiGLU (``G``, ``U``, ``P``) or SwiMGLU (``W``, ``to_gate``, ``P``) target.
@@ -147,7 +175,7 @@ def init_block(block, donor, calibration):
     routed = block.moe.experts
     if len(donor['experts']) < len(routed):
         raise ValueError(f'the donor has {len(donor["experts"])} experts, the block needs {len(routed)}')
-    report, pending, scalars = {}, [], []
+    report, pending, scalars, inputs, factors = {}, [], [], [], []
     for i, expert in enumerate(routed):
         tokens = calibration['experts'][i]
         tokens = torch.zeros(0, donor['experts'][i][0].shape[1]) if tokens is None else tokens
@@ -156,27 +184,38 @@ def init_block(block, donor, calibration):
             pending.append(i)
             report[f'expert{i}'] = {'mode': 'unseen', 'tokens': len(tokens)}
             continue
-        result = convert_expert(*prepared, kind)
+        G, U, x, s = rebase_input(prepared[0], prepared[1], prepared[3])
+        target = _rms(expert(x.to(expert.down_proj.weight)))                       # what the expert gives on them before it is overwritten
+        result = convert_expert(G, U, prepared[2], x, kind)
         write_expert(expert, result['weights'])
+        factor = match_output(expert, x, target)
+        inputs.append(s), factors.append(factor)
         if result['scalar'] is not None:
             scalars.append(result['scalar'])
-        report[f'expert{i}'] = {'mode': result['mode'], 'error': result['error'], 'tokens': len(tokens)}
+        report[f'expert{i}'] = {'mode': result['mode'], 'error': result['error'], 'tokens': len(tokens), 'input_scale': s, 'output_scale': factor}
     fallback = float(torch.tensor(scalars).median()) if scalars else 1.0
+    s_block = float(torch.tensor(inputs).median()) if inputs else 1.0
+    probe = torch.randn(256, dim, generator=torch.Generator().manual_seed(0))
     for i in pending:
         weights = donor['experts'][i]
         if weights[0].shape[1] != dim:                         # no tokens to reduce the width with: the expert keeps its initial weights
             report[f'expert{i}']['mode'] = 'untouched'
             continue
-        prepared = _prepare(weights, torch.zeros(0, dim), dim, hidden)
-        result = convert_expert(*prepared, kind, fallback=fallback)
+        G, U, D, _ = _prepare(weights, torch.zeros(0, dim), dim, hidden)
+        target = _rms(routed[i](probe.to(routed[i].down_proj.weight)))
+        result = convert_expert(G * s_block, U * s_block, D, torch.zeros(0, dim), kind, fallback=fallback)
         write_expert(routed[i], result['weights'])
-        report[f'expert{i}'] = {'mode': 'fallback', 'error': None, 'tokens': report[f'expert{i}']['tokens']}
+        factor = match_output(routed[i], probe, target)
+        report[f'expert{i}'] = {'mode': 'fallback', 'error': None, 'tokens': report[f'expert{i}']['tokens'], 'input_scale': s_block, 'output_scale': factor}
     shared_tokens = calibration.get('shared')
     if block.shared is not None and donor.get('shared') is not None and shared_tokens is not None:
         prepared = _prepare(donor['shared'], shared_tokens, dim, block.block.shared.hidden)
         if prepared is not None:
-            result = convert_expert(*prepared, kind)
+            G, U, x, s = rebase_input(prepared[0], prepared[1], prepared[3])
+            target = _rms(block.shared(x.to(block.shared.down_proj.weight)))
+            result = convert_expert(G, U, prepared[2], x, kind)
+            report['shared'] = {'mode': result['mode'], 'error': result['error'], 'tokens': len(shared_tokens)}
             if result['weights'] is not None:
                 write_expert(block.shared, result['weights'])
-            report['shared'] = {'mode': result['mode'], 'error': result['error'], 'tokens': len(shared_tokens)}
+                report['shared'].update(input_scale=s, output_scale=match_output(block.shared, x, target))
     return report

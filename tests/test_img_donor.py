@@ -120,9 +120,30 @@ def test_a_block_is_initialised_from_a_donor_layer(index, kind):
     G, U, D = donor['experts'][0]
     keep = DN.neuron_scores(G, U, D, calibration['experts'][0]).topk(block.block.ffn.hidden).indices.sort().values
     target = DN.donor_function(G, U, D, held)                                                         # the whole donor expert
-    got = block.moe.experts[0](held)
+    s, factor = report['expert0']['input_scale'], report['expert0']['output_scale']
+    got = block.moe.experts[0](held / s) / factor                                                     # the expert takes tokens at unit rms and writes in the range of the trunk
     assert relative(got, target) < 0.5                                                                # 80 -> 48 neurons, one term of SwiMGLU: most of it stays
     assert keep.numel() == block.block.ffn.hidden
+
+
+@pytest.mark.parametrize('index', [0, 1])
+def test_transplanted_experts_write_in_the_range_of_the_ones_that_are_not(index):
+    """Tokens of a donor are at a small rms (here 0.2): the same weights on the unit-rms inputs of the trunk would give an output hundreds of times larger than the one of a
+    fresh expert, and the router would learn to avoid them. After the transplant every expert of the block, the ones with and without tokens, is at one range."""
+    torch.manual_seed(0)
+    cfg = load_config(TEST)
+    block = build_model(cfg).blocks[index]
+    donor, calibration = donor_for(cfg.dim, 80, 6, 100)
+    calibration['experts'] = [t * 0.2 for t in calibration['experts']]
+    calibration['experts'][2] = calibration['experts'][2][:10]
+    calibration['experts'][4] = None
+    fresh = {i: DN._rms(block.moe.experts[i](torch.randn(400, cfg.dim))) for i in range(6)}          # the start of the experts before the transplant
+    report = DN.init_block(block, donor, calibration)
+    assert report['expert0']['input_scale'] < 0.5                                                       # the tokens were small
+    unit = torch.randn(400, cfg.dim)
+    for i in range(6):
+        out = DN._rms(block.moe.experts[i](unit))
+        assert 0.3 < out / fresh[i] < 3.0, (i, report[f'expert{i}']['mode'], out, fresh[i])           # fit, fallback and scalar alike, tokens or Gaussian probes
 
 
 def test_init_donor_command_writes_a_checkpoint_that_train_can_start_from(tmp_path):

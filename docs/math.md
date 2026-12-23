@@ -184,6 +184,11 @@ Needs `E ≥ K + min_new`.
 expert whose weight is zero is computed and gets no gradient: the weight of an expert is the factor of the gradient of its matrices. Here every chosen expert keeps a weight, and the gradient reaches the logits of all
 experts, also those not chosen, through the normalisation.
 
+**The scale of a transplanted expert.** An expert initialised from a donor (`model/donor.py`) is written for inputs at unit rms and made to write at the rms of a freshly initialised one: the calibration tokens of the
+donor have their own rms `s`, so the expert takes `G' = s G`, `U' = s U` and computes on a unit-rms input what the donor computes on `x` (a SwiGLU is quadratic in its input: with the weights as they are, the output is
+`(1/s)²` times larger); and the output matrix `P` is multiplied by one factor so that the rms of its output on those tokens equals that of a fresh expert of the block on them. Without the second step the experts
+that came from the donor write tens of times more than the ones that did not, the router learns to avoid them and only the experts that were not transplanted carry weight.
+
 **Experts** take their input shifted by a per-expert offset (two vectors per expert, `2d` parameters) and read a memory `r_i ∈ R^{d_r}` (§5, §6; zero without one):
 
 ```
