@@ -8,6 +8,7 @@ from tokenizers import Tokenizer
 
 from model import build_model, config_from_dict
 from . import imgbundle
+from .imgcodec import is_hub_id
 from . import imgflow as FL
 from . import imgprompt as P
 
@@ -63,6 +64,26 @@ def load_checkpoint(path, device='cpu', kernels=True):
     return model, cfg, tokenizer, payload
 
 
+def model_sources(path, payload, cfg, vae=None, radio=None):
+    """-> the VAE and C-RADIO to open for a model: what was passed; else the files a full bundle holds (unpacked into the cache); else where the run that made the model
+    kept them, when that is a hub id or a path that is still there; else None, the hub id of the default. A model that runs through the toy VAE or the toy extractor
+    needs no files. Whether C-RADIO's code may run is never read from a file: that stays a flag of the caller."""
+    chosen = {'vae': vae, 'radio': radio}
+    bundle = imgbundle.is_bundle(path)
+    for part in chosen:
+        if chosen[part] is not None or not imgbundle.uses_network(cfg, part):
+            continue
+        if bundle:
+            chosen[part] = imgbundle.full_folder(path, part)
+        if chosen[part] is None:
+            recorded = ((payload.get('sources') if bundle else payload.get('args')) or {}).get(part)
+            if recorded and (is_hub_id(recorded) or Path(recorded).exists()):
+                chosen[part] = recorded
+            elif recorded:
+                warnings.warn(f'{path} was made with the {part} at {recorded}, which is not here: the default is used (--{part} names another)')
+    return chosen['vae'], chosen['radio']
+
+
 @torch.no_grad()
 def edit(model, cfg, codec, radio, tokenizer, hasher, image, fields, steps=None, seed=0, outer=None, inner=None, device='cpu', dtype=None, progress=None,
          preview_every=0, vhasher=None):
@@ -74,7 +95,7 @@ def edit(model, cfg, codec, radio, tokenizer, hasher, image, fields, steps=None,
     height, width = image.shape[:2]
     x = torch.from_numpy(np.ascontiguousarray(image)).permute(2, 0, 1)[None].float().to(device)
     z_x, grid = codec.encode(x * 2 - 1)
-    f_x = radio(x) if radio is not None else None
+    f_x = radio(x).to(z_x.dtype) if radio is not None else None                # C-RADIO runs in half; the model takes what the latents are
     stats = P.image_stats(image)
     ids = P.build_ids(tokenizer, cfg.prompt, fields, P.stat_block_ids(stats) if cfg.prompt.stats.tokens else None)
     slots = None

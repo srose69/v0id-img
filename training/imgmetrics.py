@@ -13,7 +13,7 @@ from torch.nn import functional as F
 
 from . import imgprompt as P
 from . import imgteacher as T
-from .imgrun import edit, load_checkpoint
+from .imgrun import edit, load_checkpoint, model_sources
 
 
 # ------------------------------------------------------------------------------------------------------------------ pictures
@@ -136,6 +136,7 @@ def evaluate(checkpoint, cache, split='val', limit=None, steps=None, device='cpu
     from .imgcodec import make_codec, make_radio
     device = torch.device(device)
     model, cfg, tokenizer, payload = load_checkpoint(checkpoint, device)
+    vae, radio = model_sources(checkpoint, payload, cfg, vae, radio)
     codec, radio = make_codec(cfg, vae, device), make_radio(cfg, trust_remote_code, device, radio)
     hasher = P.BankHasher(tokenizer, cfg.bank) if cfg.bank is not None else None
     vhasher = P.VGramHasher(tokenizer, cfg.vbank) if cfg.vbank is not None else None

@@ -5,12 +5,20 @@ readable with ``torch.load(weights_only=True)``) and ``tokenizer.json``. The mas
 checkpoint stay NVFP4 (packed codes, block scales, amax: a quarter of the size of fp16); ``--dtype fp16`` halves the dense ones. ``load`` decodes everything to dense
 float32 tensors with numpy, so a bundle needs neither mlops nor a GPU; ``load(path, resident=True)`` (what ``load_checkpoint`` does for a CUDA model with kernels) keeps the
 NVFP4 weights of the experts and of the shared experts as NVFP4, and the masks of their SwiMGLU as bits: the kernels of inference read them in that form (model/fp4.py).
+
+A full bundle (the default of ``pack.py``) also holds the two frozen networks the model runs between: ``vae/`` (the files of the FLUX.2 VAE) and ``radio/`` (C-RADIO with the
+code of its repository), with the sha256 of every file in ``meta.json`` (``full``). Opening it unpacks them once into a folder of the cache named by those hashes
+(``$V0ID_IMG_CACHE``, else ``~/.cache/v0id-img``), where every bundle with the same files finds them. The code of C-RADIO is still run only with ``--trust-remote-code``.
 """
 import contextlib
+import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import re
+import shutil
+import tempfile
 import zipfile
 
 import numpy as np
@@ -20,6 +28,7 @@ from tokenizers import Tokenizer
 from dynamik.nvfp4 import dequantize_nvfp4
 from model import build_model, config_from_dict, config_to_dict
 from model.experts import without_weights
+from .imgcodec import DEFAULT_RADIO, DEFAULT_VAE, check_source, is_hub_id
 
 FORMAT = 'srs-img-v1'
 CHECKPOINT_FORMAT = 'v0id-img-ckpt-v1'
@@ -113,8 +122,57 @@ def dense_state(packed, kept=None):
     return state
 
 
-def write(checkpoint, path, dtype='auto', tokenizer_json=None):
-    """checkpoint: a loaded v0id-img checkpoint (training/imgrun.py). -> the path written. dtype auto: NVFP4 for a QAT checkpoint, fp32 otherwise."""
+NETWORK_SKIP = re.compile(r'^\.|^README|\.pth\.tar$|\.md$')            # of the folder of C-RADIO: not what runs
+HUB_FILES = {'vae': dict(allow_patterns=['vae/*', 'config.json', 'diffusion_pytorch_model.safetensors']), 'radio': dict(ignore_patterns=['*.pth.tar'])}
+
+
+def uses_network(cfg, part):
+    """Whether a model of this config runs through the real VAE / C-RADIO (the toy ones of the tests have no files)."""
+    return cfg.vae.name != 'toy' if part == 'vae' else cfg.radio is not None and cfg.radio.name != 'toy'
+
+
+def cache_root():
+    return Path(os.environ.get('V0ID_IMG_CACHE') or Path.home() / '.cache' / 'v0id-img')
+
+
+def network_folder(part, source):
+    """The local folder of a network named by a path or a hub id (the hub's own cache is used, and filled when it is empty)."""
+    if is_hub_id(source) and not Path(source).exists():
+        from huggingface_hub import snapshot_download
+        folder = Path(snapshot_download(source, **HUB_FILES[part]))
+    else:
+        folder = Path(check_source(source, part))
+    if part == 'vae' and not (folder / 'config.json').is_file() and (folder / 'vae' / 'config.json').is_file():       # the repository of the FLUX.2 family keeps it in `vae/`
+        folder = folder / 'vae'
+    return folder
+
+
+def network_files(part, folder):
+    """The names of the files of a network to put in a bundle: the config and the weights of the VAE; of C-RADIO everything that is not documentation (its code included)."""
+    if part == 'vae':
+        names = ['config.json', 'diffusion_pytorch_model.safetensors']
+    else:
+        names = sorted(p.name for p in folder.iterdir() if p.is_file() and not NETWORK_SKIP.search(p.name))
+        if 'config.json' not in names or not any(name.endswith('.safetensors') for name in names):
+            raise ValueError(f'{folder}: not a folder of C-RADIO (config.json and the safetensors weights are needed)')
+    missing = [name for name in names if not (folder / name).is_file()]
+    if missing:
+        raise ValueError(f'{folder}: {part} lacks {missing}')
+    return names
+
+
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as stream:
+        for block in iter(lambda: stream.read(1 << 22), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def write(checkpoint, path, dtype='auto', tokenizer_json=None, full=None, sources=None):
+    """checkpoint: a loaded v0id-img checkpoint (training/imgrun.py). -> the path written. dtype auto: NVFP4 for a QAT checkpoint, fp32 otherwise.
+    full: {'vae': path or hub id, 'radio': ...} of the networks whose files go into the bundle (those the config does not run through are left out); sources: where the
+    networks were when the model was trained, recorded for a bundle that does not hold them."""
     if checkpoint.get('format') != CHECKPOINT_FORMAT:
         raise ValueError(f"not a v0id-img checkpoint (format {checkpoint.get('format')!r})")
     cfg = config_from_dict(checkpoint['config'])
@@ -129,6 +187,16 @@ def write(checkpoint, path, dtype='auto', tokenizer_json=None):
     meta = {'format': FORMAT, 'name': cfg.name, 'source_format': checkpoint['format'], 'stage': checkpoint.get('stage'), 'step': checkpoint.get('step'),
             'best_loss': checkpoint.get('best_loss'), 'dtype': dtype, 'radio_dim': checkpoint.get('radio_dim'), 'qat': qat,
             'crop': (checkpoint.get('train') or {}).get('crop')}
+    networks = {}                                                                         # part -> (folder, {name: sha256})
+    for part, source in (full or {}).items():
+        if uses_network(cfg, part):
+            folder = network_folder(part, source or (DEFAULT_VAE if part == 'vae' else DEFAULT_RADIO))
+            networks[part] = (folder, {name: file_sha256(folder / name) for name in network_files(part, folder)})
+    if networks:
+        meta['full'] = {part: hashes for part, (_, hashes) in networks.items()}
+    recorded = {part: str(source) for part, source in (sources or {}).items() if source and uses_network(cfg, part)}
+    if recorded:
+        meta['sources'] = recorded
     weights = io.BytesIO()
     torch.save({'format': FORMAT, 'state': pack_state(state, dtype)}, weights)
     path = Path(path)
@@ -138,8 +206,46 @@ def write(checkpoint, path, dtype='auto', tokenizer_json=None):
         bundle.writestr('config.json', json.dumps(config_to_dict(cfg), indent=1))
         bundle.writestr('model.pt', weights.getvalue())
         bundle.writestr('tokenizer.json', tokenizer_json)
+        for part, (folder, hashes) in networks.items():
+            for name in hashes:
+                bundle.write(folder / name, f'{part}/{name}')
     temporary.replace(path)
     return path
+
+
+def full_folder(path, part):
+    """The folder with the files of a network that a bundle holds (unpacked once into the cache, every file checked against its hash), None when it does not hold it."""
+    with zipfile.ZipFile(path) as bundle:
+        files = (json.loads(bundle.read('meta.json')).get('full') or {}).get(part)
+        if not files:
+            return None
+        if any(Path(name).name != name or name.startswith('.') for name in files):
+            raise ValueError(f'{path}: the names of the files of {part} are not plain file names')
+        folder = cache_root() / 'networks' / f'{part}-{hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:24]}'
+        sizes = {name: bundle.getinfo(f'{part}/{name}').file_size for name in files}
+        if folder.is_dir() and all((folder / name).is_file() and (folder / name).stat().st_size == size for name, size in sizes.items()):
+            return folder
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        scratch = Path(tempfile.mkdtemp(dir=folder.parent, prefix=f'{part}-'))
+        try:
+            for name, digest in files.items():
+                check = hashlib.sha256()
+                with bundle.open(f'{part}/{name}') as source, open(scratch / name, 'wb') as target:
+                    for block in iter(lambda: source.read(1 << 22), b''):
+                        check.update(block)
+                        target.write(block)
+                if check.hexdigest() != digest:
+                    raise ValueError(f'{path}: {part}/{name} does not match its hash')
+            if folder.exists():
+                shutil.rmtree(folder)
+            try:
+                scratch.replace(folder)
+            except OSError:                                                              # another process unpacked it first
+                if not folder.is_dir():
+                    raise
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+    return folder
 
 
 def read(path):

@@ -88,8 +88,8 @@ P.S: I❤️⭐️
 
 **Model file**
 
-- One `.srs` file: config, weights of the denoiser, tokenizer. Weight formats `fp32`, `fp16`, `nvfp4`; the masks are one bit per weight. The VAE and C-RADIO are not in it: they are loaded separately
-  ([docs/guide.md](docs/guide.md#7-pitfalls)).
+- One `.srs` file: config, weights of the denoiser, tokenizer, and by default the files of the VAE and of C-RADIO (about 1.8 GB; `pack.py --no-full` leaves them out). Weight formats `fp32`,
+  `fp16`, `nvfp4`; the masks are one bit per weight ([docs/guide.md](docs/guide.md#7-pitfalls)).
 - It loads without PyTorch's training stack, without `mlops` and without a GPU.
 
 **Kernels**
@@ -131,8 +131,8 @@ python edit_img.py runs/img/best.pt in.png out.png --edit "apply warm_sunset, th
 python edit_img.py model.srs in.png out.png --edit "tint towards #ff8800 by 0.4" --effort high --stages stages --preview-every 4
 ```
 
-Without `--vae` and `--radio` the two networks are taken from the hub by id (on a machine without network, or to keep them next to the project, pass the folders `fetch.py` made:
-`--vae data/models/FLUX.2-klein-4B --radio data/models/C-RADIOv4-SO400M --trust-remote-code`).
+Without `--vae` and `--radio` the two networks come from the files of a full `.srs`, else from where the training run kept them (a checkpoint records that), else from the hub by id. Pass
+the folders `fetch.py` made to name others: `--vae data/models/FLUX.2-klein-4B --radio data/models/C-RADIOv4-SO400M`. C-RADIO's code runs only with `--trust-remote-code`, also from a bundle.
 
 The sides of the picture are cut to whole tokens (16 px). `--effort` is a level of the model; `--outer` and `--inner` set the iterations of the loops directly.
 
@@ -209,7 +209,7 @@ The same server is an API without the page. `POST /api/edit` streams JSON lines 
   - residual types, per-layer embeddings, shared K/V between blocks
   - effort levels, from one outer pass to as many as you want to pay for
 - **Exact data.** The teacher is a set of operations, so a target is made, not found; the negation field is built from the grammar.
-- **Ship one file.** `pack.py` writes an `.srs`: config, the denoiser's weights (fp32, fp16 or NVFP4; masks at 1 bit per weight) and tokenizer. The frozen VAE and C-RADIO come from the hub or from folders you name.
+- **Ship one file.** `pack.py` writes an `.srs`: config, the denoiser's weights (fp32, fp16 or NVFP4; masks at 1 bit per weight), tokenizer and the files of the frozen VAE and C-RADIO, so the one file is the whole pipeline (`--no-full`: the denoiser alone, the networks then come from the hub or from folders you name).
 - **Kernels fitted to the model.** They are built for the card and the sizes, cached by the text of their sources and compared with PyTorch on every run of the tests.
 - **A page, not a notebook.** `serve.py --web` is one command and one file of HTML; nothing leaves your machine.
 - **Hackable at every level.** A kernel is a small file with its backward next to it in `primitives/cuda/train/`.

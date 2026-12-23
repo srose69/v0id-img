@@ -107,9 +107,11 @@ SSIM against the source and the target, controllability (does the command change
 python pack.py runs/img/best.pt                      # -> runs/img/best.srs; NVFP4 stays NVFP4, otherwise fp32
 python pack.py best.pt -o model.srs --dtype fp16     # the dense weights in half precision
 python pack.py best.pt --dtype nvfp4                 # post-training NVFP4 of the experts and the attention (CUDA, nvfp4effma)
+python pack.py best.pt --no-full                     # the denoiser only: without the VAE and C-RADIO (about 1.8 GB less)
 ```
 
-An `.srs` is a stored zip: `meta.json`, `config.json` (the resolved config), `model.pt` (weights only, `torch.load(weights_only=True)`) and `tokenizer.json`. The
+An `.srs` is a stored zip: `meta.json`, `config.json` (the resolved config), `model.pt` (weights only, `torch.load(weights_only=True)`) and `tokenizer.json`, and by default
+`vae/` and `radio/` with the files of the two frozen networks (section 7). The
 masks of SwiMGLU are one bit per weight; NVFP4 weights are packed codes, block scales and amax; the optimizer, the balancing counters and the QAT state are not in
 it. Loading decodes everything to dense float32 with numpy (the decoder is bit-exact with nvfp4effma), so a bundle needs neither `mlops` nor a GPU, and every
 script takes a checkpoint or a bundle. The exception is a CUDA model that runs with the kernels (the default): there the NVFP4 weights of the experts and of the shared
@@ -225,11 +227,13 @@ when you train on the same cache a second time). The weights are loaded with `st
 without an error, so check the config of the new run against `config.json` of the old one. There is no exact resume of a run yet. For a fine-tune (what `--init` is for)
 this behaviour is the useful one: a lower `lr` and a short `warmup` in the new run.
 
-**An `.srs` is the denoiser, not the whole pipeline.** The bundle holds the config, the weights of the trunk, the prefix layers and the banks, and the tokenizer. The VAE
-(FLUX.2, `vae.name: flux2`) and C-RADIO (`radio.name`) are **not** in it: every script loads them separately, from the hub on the first run (the VAE by `--vae`, a hub id or a
-folder; C-RADIO by `--radio`, a hub id or a folder, default `nvidia/C-RADIOv4-SO400M`, which runs code of its repository and needs `--trust-remote-code`, `timm` and, on
-Python 3.12, `setuptools` for the `distutils` that code imports). `python fetch.py train` downloads both into `data/models/` and `python fetch.py --check` looks for the
-libraries they run on (`diffusers`, `transformers`, `timm`, `torchvision`, `setuptools`, ...) in the interpreter it is run with; `requirements.txt` names them. A machine without
-network needs both downloaded beforehand, and a
-bundle moved to another machine does not bring them. The weights of the VAE and of C-RADIO are frozen and are not part of any checkpoint, so a model is tied to the exact
-VAE it was trained with: its latents (the BatchNorm statistics included) are what the trunk learned to predict.
+**The networks around the denoiser.** The VAE (FLUX.2, `vae.name: flux2`) and C-RADIO (`radio.name`) are frozen and are not part of any checkpoint, so a model is tied to the exact
+VAE it was trained with: its latents (the BatchNorm statistics included) are what the trunk learned to predict. A *checkpoint* (`best.pt`) does not hold them: it records where the
+run kept them (`args.json`), and `edit_img.py`, `chat.py`, `serve.py` and `--evaluate` open them from there when that path is still there. A *full bundle* (what `pack.py` writes
+by default) holds their files: `vae/` and `radio/` (C-RADIO with the code of its repository), about 1.8 GB, with the sha256 of every file in `meta.json`. Opening it unpacks them
+once into `$V0ID_IMG_CACHE` (default `~/.cache/v0id-img/networks/`, a folder named by the hashes, shared by every bundle with the same files), after which a model needs
+nothing downloaded. `pack.py --no-full` leaves them out; `--vae` and `--radio` of `pack.py` name the folders or hub ids to put in. Where a session gets them from, in this order:
+the flag `--vae` / `--radio`, the files of the bundle, the paths the run recorded (a hub id, or a path that exists), the hub id of the default (`nvidia/C-RADIOv4-SO400M`, the VAE
+of `black-forest-labs/FLUX.2-klein-4B`). The code of C-RADIO runs only with `--trust-remote-code` whatever the bundle says: a file never grants that itself. `python fetch.py train`
+downloads both into `data/models/` and `python fetch.py --check` looks for the libraries they run on (`diffusers`, `transformers`, `timm`, `torchvision`, `setuptools`, ...) in the
+interpreter it is run with; `requirements.txt` names them.

@@ -120,9 +120,14 @@ class ToyCodec(Codec):
         return torch.tanh(F.conv_transpose2d(latent, self.dec, stride=self.stride))
 
 
+def is_hub_id(source):
+    """A hub id is ``owner/name``; anything else is a path."""
+    return re.fullmatch(r'[\w.-]+/[\w.-]+', str(source)) is not None
+
+
 def check_source(source, item):
-    """A hub id is ``owner/name``; anything else is a path, which has to exist: say how to get it instead of leaving it to the library to fail."""
-    if source is not None and not re.fullmatch(r'[\w.-]+/[\w.-]+', str(source)) and not Path(source).exists():
+    """A path has to exist: say how to get it instead of leaving it to the library to fail."""
+    if source is not None and not is_hub_id(source) and not Path(source).exists():
         raise FileNotFoundError(f'{source} does not exist: python fetch.py {item} downloads it into data/models/')
     return source
 

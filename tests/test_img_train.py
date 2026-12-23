@@ -188,6 +188,22 @@ def test_a_checkpoint_trained_with_nvfp4_qat_loads_and_edits(run, tmp_path):
                        '--optim', 'adamw', '--steps', '2', '--warmup', '1', '--init', str(out / 'last.pt')])
 
 
+def test_an_extractor_that_runs_in_half_still_feeds_a_model_of_float(run):
+    """C-RADIO runs in half precision; its features reach a model whose weights and latents are float."""
+    class HalfRadio(torch.nn.Module):
+        def __init__(self, inner):
+            super().__init__()
+            self.inner = inner
+
+        def forward(self, image01):
+            return self.inner(image01).half()
+    model, cfg, tokenizer, _ = imgrun.load_checkpoint(run['out'] / 'last.pt', 'cpu')
+    x = np.full((64, 64, 3), 0.4)
+    picture = imgrun.edit(model, cfg, make_codec(cfg), HalfRadio(make_radio(cfg)), tokenizer, P.BankHasher(tokenizer, cfg.bank), x, {'edit': 'apply vivid'}, steps=2, seed=1)
+    reference = imgrun.edit(model, cfg, make_codec(cfg), make_radio(cfg), tokenizer, P.BankHasher(tokenizer, cfg.bank), x, {'edit': 'apply vivid'}, steps=2, seed=1)
+    assert picture.shape == x.shape and np.isfinite(picture).all() and np.abs(picture - reference).max() < 0.05          # half features move the picture only a little
+
+
 def test_validation_split_is_decided_by_the_photo():
     assert ID.split_of('a/b/photo_1.png', 0.5) == ID.split_of('/elsewhere/photo_1.jpg', 0.5)
     assert {ID.split_of(f'p{i}.png', 0.5) for i in range(40)} == {'train', 'val'}
