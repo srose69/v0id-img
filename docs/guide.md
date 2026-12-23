@@ -72,7 +72,8 @@ because the share of empty scene fields changes during training.
 
 **Losses.** Flow matching on every outer pass (deep supervision, later passes weigh more), a colour loss at low noise on a decoded estimate (Lab, ΔE76 and
 the statistics of the result), an auxiliary head that predicts the target's statistics from the prompt, and an alignment loss that ties the routes of the experts to
-the command. The VAE decoder sits in the graph with frozen weights.
+the command. The VAE decoder sits in the graph with frozen weights; the colour loss decodes only the samples whose noise is low enough to count, and the decoder runs backward one block
+at a time (with `train.checkpoint: block`), which keeps the colour term from being the biggest part of the memory of a step. `train.loss.color.crop_tokens` sets the window it decodes.
 
 **Optimizers.** AdamW, Muon (hidden matrices) with AdamW for the rest, or `adamwqat`: the weights of the experts, the shared experts and the attention are
 trained as NVFP4 with no master copy (CUDA, `mlops-optimizers`). The balancing of the routers and of the bank slots is aux-loss-free: a bias that follows the load.

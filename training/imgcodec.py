@@ -61,6 +61,10 @@ class Codec(nn.Module):
     in [-1, 1]``. The weights are frozen; Dec stays in the graph of the colour losses (gradients pass through it to the tokens)."""
     patch = 2
     stride = 8
+    checkpoints_itself = False                    # ``decode`` keeps only the input of each of its blocks for the backward pass (see ``enable_checkpointing``)
+
+    def enable_checkpointing(self):
+        """Make ``decode`` checkpoint by itself where the codec can do it in pieces (the codec of the FLUX.2 VAE does); the default is to leave it to the caller."""
 
     @property
     def pixels_per_token(self):
@@ -93,6 +97,12 @@ class Flux2Codec(Codec):
         x = patchify(latent.float(), self.patch)
         grid = tuple(x.shape[-2:])
         return self.norm.normalize(pack(x)), grid
+
+    def enable_checkpointing(self):
+        """The decoder keeps the input of its mid block and of each of its up blocks and runs one of them again at a time in the backward pass: a decoded window costs the
+        activations of one block, not of the whole decoder (what a checkpoint of the whole ``decode`` would hold again while it runs backward)."""
+        self.vae.enable_gradient_checkpointing()
+        self.checkpoints_itself = True
 
     def decode(self, tokens, grid):
         x = unpack(self.norm.denormalize(tokens.float()), grid)

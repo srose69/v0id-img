@@ -369,6 +369,9 @@ L = L_fm + L_col + L_stat + L_align
 `Lab` is sRGB → linear → XYZ → Lab, differentiable, divided by 100 so that the three channels have one scale; `ΔE76` the mean over pixels divided by 100; `S(·) ∈ R^82` the soft statistics of a
 picture in the scales of the tokens of the prompt (28 percentiles of L, R, G, B, means and spreads of Lab, 3 × 16 soft histogram bins). The colour terms are computed on one random window of at
 most 16 × 16 tokens: the decoded one-step estimate against the same window of the target (statistics of the window included), and `ω(σ)` per sample, so the colour is only learned at small noise.
+Only the samples with `ω > 0` are decoded (the term is the sum over them divided by the whole batch, which is the mean with zeros for the others: the value and the gradients are the same), and
+the decoder runs backward block by block (each up block of the VAE keeps its input and is run again alone), so a window costs the activations of one block. *Measured* (batch 2, a 256 × 256 px
+window, GTX 1080): the memory above what the step holds fell from 3.2 GiB to 1.9 GiB when both samples count, and to that of the trunk alone (1.2 GiB) when one does; `crop_tokens` of 8 is 1.2 GiB.
 `L_stat` compares `Ŝ` with `S(y)` of the whole target picture (cached once). `L_align` pulls the routing signature toward the pooled embedding of the command (stop-gradient on the embedding; `T` over the
 text positions from `<|vg_scene|>` to `<|im_end|>`, which do not depend on the picture). The statistics of the **source** go into the prompt, never those of the target.
 

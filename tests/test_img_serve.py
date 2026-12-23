@@ -252,7 +252,9 @@ def test_an_edit_streams_its_stages_and_ends_with_the_picture(servers, session):
     assert stage['step'] == 2 and stage['image'].startswith('data:image/jpeg;base64,') and decode(stage['image']).size == (64, 48)
     final = decode(got[-1]['image'])
     assert final.size == (64, 48) and got[-1]['image'].startswith('data:image/png')
-    np.testing.assert_array_equal(np.asarray(final), np.asarray(to_image(edit_with(session, steps=4))))               # the same as a direct edit
+    difference = np.abs(np.asarray(final).astype(int) - np.asarray(to_image(edit_with(session, steps=4))).astype(int))
+    assert difference.max() <= 1 and (difference > 0).mean() < 1e-3          # the same as a direct edit: the server computes in another thread, where the CPU kernels sum in another order (3e-7 in the float
+    #                                                                          picture), which can tip a pixel that lies on a rounding boundary by one level
 
 
 def to_image(array):

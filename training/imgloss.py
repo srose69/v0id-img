@@ -102,17 +102,18 @@ def compute_losses(model, codec, out, x_t, sigma, target, grid, prefix, pooled_c
     last = out.velocities[-1][1]
     omega = sigma_weight(sigma, color['sigma_cut'])
     if (color['lab'] or color['de'] or color['stats']) and omega.max() > 0:
+        active = (omega > 0).nonzero().flatten()                    # a sample whose weight is 0 adds nothing to the loss or to the gradients: it is not decoded
         r0, c0, rows, cols = crop_window(grid, color['crop_tokens'], generator)
-        z_hat = one_step_estimate_tokens(x_t, sigma, last)
-        window = z_hat.view(z_hat.shape[0], grid[0], grid[1], -1)[:, r0:r0 + rows, c0:c0 + cols].reshape(z_hat.shape[0], rows * cols, -1)
+        z_hat = one_step_estimate_tokens(x_t[active], sigma[active], last[active])
+        window = z_hat.view(len(active), grid[0], grid[1], -1)[:, r0:r0 + rows, c0:c0 + cols].reshape(len(active), rows * cols, -1)
         decode = lambda t: codec.decode(t, (rows, cols))
-        image = checkpoint(decode, window, use_reentrant=False) if checkpoint_decode else decode(window)
+        image = checkpoint(decode, window, use_reentrant=False) if checkpoint_decode and not codec.checkpoints_itself else decode(window)
         image = (image.float() * 0.5 + 0.5).clamp(0.0, 1.0)
         step = codec.pixels_per_token
-        target_image = y_image[:, :, r0 * step:(r0 + rows) * step, c0 * step:(c0 + cols) * step]
+        target_image = y_image[active][:, :, r0 * step:(r0 + rows) * step, c0 * step:(c0 + cols) * step]
         lab, de, stats = color_terms(image, target_image, None)
         per_sample = color['lab'] * lab + color['de'] * de + color['stats'] * stats
-        parts['color'] = (omega * per_sample).mean()
+        parts['color'] = (omega[active] * per_sample).sum() / len(omega)           # the mean over the whole batch, as if the others were decoded and weighed 0
         total = total + parts['color']
     if loss_cfg['stat_head'] and model.stat_head is not None:
         parts['stat'] = (model.predict_stats(prefix).float() - y_stats.float()).abs().mean()

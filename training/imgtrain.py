@@ -288,6 +288,8 @@ def train(args, cfg, section):
     if section['kernels'] and device.type == 'cuda':
         model.enable_kernels(inference=False)                  # the weights change at every step: no dense caches of the inference path
     codec = make_codec(cfg, args.vae, device)
+    if section['checkpoint'] == 'block':
+        codec.enable_checkpointing()                           # the decoder of the colour loss runs backward one block at a time
     optimizer = build_optimizer(model, section['optim'], device, section['lr'], section['weight_decay'], muon_lr=section['muon_lr'])
     amp_dtype = torch.bfloat16 if device.type == 'cuda' and torch.cuda.is_bf16_supported() else None
     amp = lambda: torch.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_dtype is not None)
