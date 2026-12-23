@@ -17,6 +17,7 @@ saturation, warmth, tint) before the program of the record is applied, so the te
 many tonalities. ``train.prompt_noise``: with that probability the command is typed differently (case, a full stop or an exclamation mark, a polite or filler opening). Neither
 touches the validation records.
 """
+import contextlib
 import hashlib
 import json
 import shutil
@@ -153,7 +154,9 @@ def run_imagemagick(program, x):
 # ------------------------------------------------------------------------------------------------------------------ one sample
 class Builder:
     """Makes the pictures and the tensors of a record: what ``imgdata.prepare`` writes to a cache and ``CacheDataset`` builds from it, in memory and on demand."""
-    def __init__(self, cfg, tokenizer, hasher, vhasher, codec, radio, crop, device, engine='lab', empty_scene=0.0, prompt_noise=0.0):
+    def __init__(self, cfg, tokenizer, hasher, vhasher, codec, radio, crop, device, engine='lab', empty_scene=0.0, prompt_noise=0.0, turn=None):
+        """turn: what the card is shared with (training.imgswap.Turn): the parts of a record that run on the card (the encoders) take it, one holder at a time; None: they do not wait."""
+        self.turn = turn if turn is not None else contextlib.nullcontext
         self.cfg, self.tokenizer, self.hasher, self.vhasher = cfg, tokenizer, hasher, vhasher
         self.codec, self.radio, self.crop, self.device, self.engine, self.empty_scene = codec, radio, tuple(crop), torch.device(device), engine, empty_scene
         self.prompt_noise = prompt_noise
@@ -177,11 +180,12 @@ class Builder:
         x = ID.cover_crop(Image.open(path), *self.crop, offset)
         if jitter is not None:
             x = np.rint(np.clip(T.execute(jitter, x), 0, 1) * 255) / 255.0                          # back on the 8-bit grid, as any picture the model is given
-        x_t = torch.from_numpy(x).permute(2, 0, 1)[None].float().to(self.device)
-        z_x, grid = self.codec.encode(x_t * 2 - 1)
-        out = {'x': x, 'grid': grid, 'corner': corner, 'z_x': z_x[0].half().cpu().numpy(), 'stats': P.image_stats(x)}
-        if self.radio is not None:
-            out['f_x'] = self.radio(x_t)[0].half().cpu().numpy()
+        with self.turn():
+            x_t = torch.from_numpy(x).permute(2, 0, 1)[None].float().to(self.device)
+            z_x, grid = self.codec.encode(x_t * 2 - 1)
+            out = {'x': x, 'grid': grid, 'corner': corner, 'z_x': z_x[0].half().cpu().numpy(), 'stats': P.image_stats(x)}
+            if self.radio is not None:
+                out['f_x'] = self.radio(x_t)[0].half().cpu().numpy()
         out['stat_ids'], out['stat_vec'] = P.stat_block_ids(out['stats']), P.stat_vector(out['stats']).astype(np.float16)
         with self._lock:
             self._recent[key] = out
@@ -195,10 +199,11 @@ class Builder:
         program = T.Program.from_dict(record['program'])
         result = run_imagemagick(program, source['x']) if self.engine == 'imagemagick' and not T.uses_command(program) else T.execute(program, source['x'])
         y = np.rint(np.clip(result, 0, 1) * 255).astype(np.uint8)
-        y_t = torch.from_numpy(y).permute(2, 0, 1)[None].float().to(self.device) / 255.0
-        z_y, _ = self.codec.encode(y_t * 2 - 1)
-        arrays = {'z_x': source['z_x'], 'z_y': z_y[0].half().cpu().numpy(), 'stat_ids': source['stat_ids'], 'stat_vec': source['stat_vec'],
-                  'y_stats': soft_stats(y_t)[0].half().cpu().numpy(), 'y_img': y}
+        with self.turn():
+            y_t = torch.from_numpy(y).permute(2, 0, 1)[None].float().to(self.device) / 255.0
+            z_y, _ = self.codec.encode(y_t * 2 - 1)
+            arrays = {'z_x': source['z_x'], 'z_y': z_y[0].half().cpu().numpy(), 'stat_ids': source['stat_ids'], 'stat_vec': source['stat_vec'],
+                      'y_stats': soft_stats(y_t)[0].half().cpu().numpy(), 'y_img': y}
         if 'f_x' in source:
             arrays['f_x'] = source['f_x']
         return {'arrays': arrays, 'record': record}

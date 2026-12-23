@@ -4,6 +4,7 @@ latents, C-RADIO (the dense features of the source), and a toy VAE for the tests
 Tokens are [B, h w, C p^2] (C latent channels, patch p): patchify and the packing are those of diffusers' Flux2 pipeline
 (``_patchify_latents``, ``_pack_latents``), the normalisation is (z - bn_mean) / sqrt(bn_var + eps) of ``vae.bn``.
 """
+import contextlib
 import math
 from pathlib import Path
 import re
@@ -80,11 +81,17 @@ class Codec(nn.Module):
 class Flux2Codec(Codec):
     """AutoencoderKLFlux2 of diffusers: 32 latent channels, stride 8, patch 2, BatchNorm statistics of the latents,
     ``force_upcast``: the VAE runs in float32. Loaded with ``from_pretrained`` (a hub id or a folder with ``config.json`` and the weights)."""
-    def __init__(self, source=DEFAULT_VAE, subfolder='vae', device='cpu', dtype=torch.float32, tiling=False):
-        """tiling: the VAE of diffusers works in overlapping tiles (large pictures on a small GPU); it changes the latents a little at the seams."""
+    def __init__(self, source=DEFAULT_VAE, subfolder='vae', device='cpu', dtype=torch.float32, tiling=False, park=False):
+        """tiling: the VAE of diffusers works in overlapping tiles (large pictures on a small GPU); it changes the latents a little at the seams.
+        park: the encoder (and its quantisation convolution) stays in pinned RAM and goes to the card for the time of an ``encode``; the decoder, which the colour loss runs at every step, stays."""
         super().__init__()
         from diffusers import AutoencoderKLFlux2
         self.vae = AutoencoderKLFlux2.from_pretrained(source, subfolder=subfolder, torch_dtype=dtype).to(device).eval().requires_grad_(False)
+        self.device = torch.device(device)
+        self.parked = None
+        if park and self.device.type == 'cuda':
+            from .imgswap import Parked
+            self.parked = Parked(nn.ModuleList([m for m in (self.vae.encoder, getattr(self.vae, 'quant_conv', None)) if m is not None]))
         if tiling:
             self.vae.enable_tiling()
         self.patch, self.stride = self.vae.config.patch_size[0], 2 ** (len(self.vae.config.block_out_channels) - 1)
@@ -93,7 +100,8 @@ class Flux2Codec(Codec):
 
     @torch.no_grad()
     def encode(self, image):
-        latent = self.vae.encode(image.to(self.vae.dtype)).latent_dist.mode()
+        with (self.parked.on(self.device) if self.parked is not None else contextlib.nullcontext()):
+            latent = self.vae.encode(image.to(self.vae.dtype)).latent_dist.mode()
         x = patchify(latent.float(), self.patch)
         grid = tuple(x.shape[-2:])
         return self.norm.normalize(pack(x)), grid
@@ -142,14 +150,14 @@ def check_source(source, item):
     return source
 
 
-def make_codec(cfg, source=None, device='cpu', tiling=False):
-    """The codec named by ``cfg.vae.name``: ``flux2`` (source: hub id or folder) or ``toy``."""
+def make_codec(cfg, source=None, device='cpu', tiling=False, park=False):
+    """The codec named by ``cfg.vae.name``: ``flux2`` (source: hub id or folder) or ``toy``. ``park``: the encoder waits in the RAM and is on the card only while it encodes."""
     if cfg.vae.name == 'toy':
         return ToyCodec(cfg.vae.latent_channels, cfg.vae.patch, cfg.vae.stride).to(device)
     if cfg.vae.name == 'flux2':
         source = check_source(source, 'vae') or DEFAULT_VAE
         folder = Path(source)
-        return Flux2Codec(source, subfolder=None if (folder / 'config.json').exists() else 'vae', device=device, tiling=tiling)
+        return Flux2Codec(source, subfolder=None if (folder / 'config.json').exists() else 'vae', device=device, tiling=tiling, park=park)
     raise ValueError(f'unknown vae {cfg.vae.name!r}: flux2 or toy')
 
 
@@ -168,20 +176,21 @@ class ToyRadio(nn.Module):
         return patches @ self.proj
 
 
-def make_radio(cfg, trust_remote_code=False, device='cpu', source=None):
-    """The feature extractor named by ``cfg.radio`` (None when the config has no radio path); ``source``: a hub id or a folder of C-RADIO (ignored by the toy one)."""
+def make_radio(cfg, trust_remote_code=False, device='cpu', source=None, park=False):
+    """The feature extractor named by ``cfg.radio`` (None when the config has no radio path); ``source``: a hub id or a folder of C-RADIO (ignored by the toy one).
+    ``park``: the weights wait in the RAM and are on the card only while it runs."""
     if cfg.radio is None:
         return None
     if cfg.radio.name == 'toy':
         return ToyRadio(cfg.radio.dim).to(device)
-    return RadioFeatures(source=check_source(source, 'radio') or DEFAULT_RADIO, device=device, trust_remote_code=trust_remote_code)
+    return RadioFeatures(source=check_source(source, 'radio') or DEFAULT_RADIO, device=device, trust_remote_code=trust_remote_code, park=park)
 
 
 class RadioFeatures(nn.Module):
     """C-RADIOv4-SO400M: the input is RGB in [0, 1] with the sides a multiple of 16 (no normalisation, no resize); the output
     ``spatial_features`` [B, T, D] on the same grid as the tokens of the VAE (patch 16). ``summary`` is not used.
     The model code comes from the hub repository (trust_remote_code): the caller decides that, see ``trust_remote_code``."""
-    def __init__(self, source=DEFAULT_RADIO, device='cpu', dtype=torch.float16, trust_remote_code=False):
+    def __init__(self, source=DEFAULT_RADIO, device='cpu', dtype=torch.float16, trust_remote_code=False, park=False):
         super().__init__()
         if not trust_remote_code:
             raise ValueError('C-RADIO runs the code of its repository: pass trust_remote_code=True after reading it')
@@ -191,8 +200,14 @@ class RadioFeatures(nn.Module):
         if conditioner is not None and getattr(conditioner, 'dtype', None) is not None:
             conditioner.dtype = dtype                       # the conditioner casts its output to the dtype of the checkpoint (float32), not to that of the weights
         self.dtype = dtype
+        self.device = torch.device(device)
+        self.parked = None
+        if park and self.device.type == 'cuda':
+            from .imgswap import Parked
+            self.parked = Parked(self.model)
 
     @torch.no_grad()
     def forward(self, image01):
-        summary, spatial = self.model(image01.to(self.dtype))
+        with (self.parked.on(self.device) if self.parked is not None else contextlib.nullcontext()):
+            summary, spatial = self.model(image01.to(self.dtype))
         return spatial

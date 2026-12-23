@@ -16,6 +16,7 @@ A run folder holds train.log, history.jsonl, config.json, args.json, tokenizer.j
 and the latest state with the optimizer).
 """
 import argparse
+import contextlib
 from datetime import datetime
 import json
 import math
@@ -37,6 +38,7 @@ from . import imgprompt as P
 from . import imgsft as SFT
 from . import imgteacher as T
 from .imgcodec import make_codec, make_radio
+from .imgswap import Turn
 from .imgloss import compute_losses
 from .imgrun import FORMAT, load_weights, qat_include, save_checkpoint
 from .logging import RunLogger
@@ -45,7 +47,7 @@ from .optim import build_optimizer
 FLAGS = (('stage', str), ('optim', str), ('steps', int), ('warmup', int), ('batch_size', int), ('grad_accum', int), ('lr', float), ('muon_lr', float),
          ('weight_decay', float), ('clip', float), ('checkpoint', str), ('kernels', bool), ('validation_fraction', float), ('eval_every', int), ('eval_examples', int),
          ('patience', int), ('log_every', int), ('seed', int), ('threads', int), ('pool', int), ('rotate', int), ('random_crop', bool),
-         ('source_jitter', float), ('prompt_noise', float))
+         ('source_jitter', float), ('prompt_noise', float), ('park_encoders', bool))
 
 
 def parse_args(argv=None):
@@ -270,8 +272,10 @@ def fit_visual_bank(model, dataset, samples):
 def open_manifest(args, cfg, section, tokenizer, hasher, vhasher, device):
     """The data of a run from a manifest: the codec and C-RADIO that make the pictures of the pool, the stream of batches and the fixed validation set.
     -> codec, meta (stage, grid, radio_dim), stream, validation."""
-    codec = make_codec(cfg, args.vae, device)
-    radio = make_radio(cfg, args.trust_remote_code, device, args.radio)
+    park = section['park_encoders'] and device.type == 'cuda'
+    codec = make_codec(cfg, args.vae, device, park=park)
+    radio = make_radio(cfg, args.trust_remote_code, device, args.radio, park=park)
+    turn = Turn() if park else None                                                          # the card goes to the builder of the pool and to the step of training one at a time
     header = SFT.read_manifest(args.manifest)[0]
     crop = section['crop']
     grid = codec.grid_of(crop[1], crop[0])
@@ -280,7 +284,7 @@ def open_manifest(args, cfg, section, tokenizer, hasher, vhasher, device):
         with torch.no_grad():
             radio_dim = radio(torch.zeros(1, 3, 32, 32, device=device)).shape[-1]
     builder = SFT.Builder(cfg, tokenizer, hasher, vhasher, codec, radio, crop, device, engine=header['engine'], empty_scene=section['empty_rate']['scene'],
-                          prompt_noise=section['prompt_noise'])
+                          prompt_noise=section['prompt_noise'], turn=turn)
     stream = SFT.SftStream(args.manifest, builder, section['validation_fraction'], section['pool'], section['rotate'], section['batch_size'], section['seed'], args.photos,
                            random_crop=section['random_crop'], source_jitter=section['source_jitter'])
     return codec, {'stage': header['stage'], 'grid': list(grid), 'radio_dim': radio_dim}, stream, stream.validation(section['eval_examples'])
@@ -411,7 +415,9 @@ def train(args, cfg, section):
             payload['optimizer'] = optimizer.state_dict()
         return payload
 
-    initial = validate(model, codec, validation, cfg, section, grid, device, amp, section['batch_size'], section['eval_examples'])
+    turn = train_set.builder.turn if hasattr(train_set, 'builder') else contextlib.nullcontext             # the card shared with the builder of the pool
+    with turn():
+        initial = validate(model, codec, validation, cfg, section, grid, device, amp, section['batch_size'], section['eval_examples'])
     best_loss = initial['fm']
     log('validation', step=0, validation=initial, seconds=time.monotonic() - started)
     save_checkpoint(output / 'best.pt', checkpoint(False))
@@ -431,11 +437,12 @@ def train(args, cfg, section):
             except StopIteration:
                 iterator = iter(loader)
                 batch = next(iterator)
-            with amp():
-                loss, terms = sample_loss(model, codec, to_device(batch, device), cfg, section, grid, generator, pick_loops())
-            if not torch.isfinite(loss).item():
-                raise FloatingPointError('nonfinite loss')
-            (loss / section['grad_accum']).backward()
+            with turn():
+                with amp():
+                    loss, terms = sample_loss(model, codec, to_device(batch, device), cfg, section, grid, generator, pick_loops())
+                if not torch.isfinite(loss).item():
+                    raise FloatingPointError('nonfinite loss')
+                (loss / section['grad_accum']).backward()
             n = len(batch['ids'])
             samples += n
             seen += n
@@ -454,7 +461,8 @@ def train(args, cfg, section):
             interval = {'loss': 0.0, 'terms': {}, 'count': 0, 'start': time.monotonic()}
         if step % section['eval_every'] == 0 or step == section['steps']:
             evaluation_start = time.monotonic()
-            metrics = validate(model, codec, validation, cfg, section, grid, device, amp, section['batch_size'], section['eval_examples'])
+            with turn():
+                metrics = validate(model, codec, validation, cfg, section, grid, device, amp, section['batch_size'], section['eval_examples'])
             improved = metrics['fm'] < best_loss
             stale = 0 if metrics['fm'] < best_loss - .001 else stale + 1
             if improved:

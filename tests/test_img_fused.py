@@ -221,3 +221,21 @@ def test_an_nvfp4_qat_model_trains_with_the_kernels():
     loss, grads, _ = loss_and_grads(model, batch, True)
     torch.testing.assert_close(loss, ref_loss, atol=1e-4, rtol=1e-3)
     assert set(grads) == set(ref_grads)
+
+
+def test_the_recomputed_experts_give_the_same_gradients_on_the_training_kernels(K):
+    from tests.test_img_variants import build, make_batch, forward
+    grads = []
+    for on in (False, True):
+        model, cfg = build('static', seed=5)
+        model.to(CUDA).train()
+        model.enable_kernels(inference=False)
+        model.set_checkpointing(on)
+        batch = {k: v.to(CUDA) for k, v in make_batch(cfg).items()}
+        out = forward(model, batch)
+        sum(v.float().pow(2).mean() for _, v in out.velocities).backward()
+        grads.append({n: p.grad.clone() for n, p in model.named_parameters() if p.grad is not None})
+    assert grads[0].keys() == grads[1].keys()
+    scale = max(float(g.abs().max()) for g in grads[0].values())
+    for name in grads[0]:
+        assert float((grads[0][name] - grads[1][name]).abs().max()) < 1e-4 * scale, name

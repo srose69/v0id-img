@@ -162,6 +162,12 @@ the statistics of the result), an auxiliary head that predicts the target's stat
 the command. The VAE decoder sits in the graph with frozen weights; the colour loss decodes only the samples whose noise is low enough to count, and the decoder runs backward one block
 at a time (with `train.checkpoint: block`), which keeps the colour term from being the biggest part of the memory of a step. `train.loss.color.crop_tokens` sets the window it decodes.
 
+**Memory of the card.** At 125M, batch 2 at 512 × 288, a step holds the weights (0.5 GiB, the experts NVFP4), the gradients and the states of the optimizer (about 1 GiB), the decoder of the VAE
+for the colour loss, and at its peak the backward of a block and of the colour window. What a step does not use stays out of the card: C-RADIO (0.8 GiB) and the encoder of the VAE only make the records of
+the pool, so they wait in pinned RAM and go to the card for the time of a record (`train.park_encoders`), the builder and the step taking the card by turns. A SwiMGLU expert makes its dense weight (the NVFP4
+codes dequantised, four copies with the masks) inside a call and remakes it in the backward (`train.checkpoint: block`). Measured on a GTX 1080 in an sft run (`runs/tools/vram_budget.py`,
+`checkpoint_memory.py`): the peak in the log went from 4.27 to 3.33 GiB.
+
 **Optimizers.** AdamW, Muon (hidden matrices) with AdamW for the rest, or `adamwqat`: the weights of the experts, the shared experts and the attention are
 trained as NVFP4 with no master copy (CUDA, `mlops-optimizers`). The balancing of the routers and of the bank slots is aux-loss-free: a bias that follows the load.
 

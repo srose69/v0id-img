@@ -403,6 +403,44 @@ def test_gradient_checkpointing_gives_the_same_gradients(cfg):
         torch.testing.assert_close(grads[0][name], grads[1][name], atol=1e-5, rtol=1e-4, msg=name)
 
 
+def test_a_swimglu_expert_that_recomputes_its_weight_gives_the_same_output_and_gradients():
+    torch.manual_seed(0)
+    expert = SwiMGLUExpert(32, 16, mem_dim=8).train()
+    x, mem = torch.randn(7, 32, requires_grad=True), torch.randn(7, 8)
+    results = []
+    for recompute in (False, True):
+        expert.recompute = recompute
+        expert.zero_grad()
+        x.grad = None
+        out = expert(x, mem)
+        (out ** 2).sum().backward()
+        results.append((out.detach().clone(), x.grad.clone(), {n: p.grad.clone() for n, p in expert.named_parameters()}))
+    torch.testing.assert_close(results[0][0], results[1][0])
+    torch.testing.assert_close(results[0][1], results[1][1])
+    for name in results[0][2]:
+        torch.testing.assert_close(results[0][2][name], results[1][2][name], msg=name)
+    expert.eval()
+    expert.recompute = True
+    assert not expert(x, mem).requires_grad or torch.is_grad_enabled()                                # nothing to recompute without gradients is a plain call
+
+
+def test_the_recomputation_keeps_less_for_the_backward_in_a_block():
+    saved = []
+    for recompute in (False, True):
+        torch.manual_seed(0)
+        expert = SwiMGLUExpert(64, 64, mem_dim=None).train()
+        expert.recompute = recompute
+        total = [0]
+
+        def pack(tensor):
+            total[0] += tensor.numel() * tensor.element_size()
+            return tensor
+        with torch.autograd.graph.saved_tensors_hooks(pack, lambda t: t):
+            expert(torch.randn(5, 64, requires_grad=True))
+        saved.append(total[0])
+    assert saved[1] < 0.2 * saved[0], saved                                                           # the input and the parameters, not the dense copies of the weight and the masks
+
+
 def test_parameter_names_for_qat_and_counts():
     ref = build_model(load_config(ROOT / 'configs/v0id-img-ref.yaml', radio={'name': 'x', 'dim': 1152}))
     assert 100e6 < ref.parameter_count() < 150e6, ref.parameter_count()

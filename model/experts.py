@@ -31,8 +31,12 @@ class SwiMGLUExpert(SwiMGLU):
     def __init__(self, dim, hidden, mem_dim=None, masks=4):
         super().__init__(dim, hidden, masks)
         self.mem_proj = nn.Linear(mem_dim, hidden, bias=False) if mem_dim else None
+        self.recompute = False       # in training: do not keep the dense copies of the weight for the backward, make them again there (see ``recomputed``)
 
     def forward(self, x, mem=None):
+        return recomputed(self, self.compute, x, mem)
+
+    def compute(self, x, mem=None):
         weight = self.dense_weight(x.dtype)
         full = F.linear(x, weight)
         extra = self.mem_proj(mem) if mem is not None and self.mem_proj is not None else 0.0
@@ -41,6 +45,16 @@ class SwiMGLUExpert(SwiMGLU):
             gate = F.linear(x, weight * mask)
             total = total + F.silu(gate) * (full - gate + extra)
         return self.down_proj(total)
+
+
+def recomputed(module, function, *args):
+    """``function(*args)``, and in training with ``module.recompute`` the backward of it is made from its inputs alone. The weight of a SwiMGLU expert is dense float32 only inside the
+    call (the NVFP4 codes dequantised, then four copies with the masks): what autograd keeps of it, a few times the size of the weight for every call of every expert of every iteration,
+    is what a block holds at its peak. With the recomputation only the input of the call is kept, and one expert's copies live at a time."""
+    if module.recompute and torch.is_grad_enabled() and module.training:
+        from torch.utils.checkpoint import checkpoint
+        return checkpoint(function, *args, use_reentrant=False)
+    return function(*args)
 
 
 _META = [False]

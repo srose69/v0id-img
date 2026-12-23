@@ -344,7 +344,11 @@ class V0IDImg(nn.Module):
 
     # ------------------------------------------------------------------------------------------------------------------ training
     def set_checkpointing(self, on):
+        """The blocks are recomputed in the backward; so is what a SwiMGLU expert makes of its weight inside a call (experts.recomputed)."""
         self.checkpoint_blocks = bool(on)
+        for module in self.modules():
+            if hasattr(module, 'recompute'):
+                module.recompute = bool(on)
 
     @torch.no_grad()
     def update_router_bias(self):

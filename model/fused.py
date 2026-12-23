@@ -17,6 +17,7 @@ from torch.nn import functional as F
 
 from .block import ATT, DW, LOOP0, SH
 from .common import rms
+from .experts import recomputed
 from .moe import normalize_logits
 from .ssm import normalize_read
 
@@ -225,9 +226,14 @@ def check(block, k):
 
 def expert(k, module, kind, x, mem):
     """One expert on its rows x [n, d] (mem [n, d_r] or None): the GEMMs of the module (QAT layers included), the activation as one kernel."""
-    extra = module.mem_proj(mem) if mem is not None and getattr(module, 'mem_proj', None) is not None else None
     if kind == 'swiglu':
+        extra = module.mem_proj(mem) if mem is not None and getattr(module, 'mem_proj', None) is not None else None
         return module.down_proj(SwigluAct.apply(k, module.gate_proj(x), module.up_proj(x), extra))
+    return recomputed(module, swimglu_expert, k, module, x, mem)
+
+
+def swimglu_expert(k, module, x, mem):
+    extra = module.mem_proj(mem) if mem is not None and getattr(module, 'mem_proj', None) is not None else None
     w = module.dense_weight(x.dtype)
     weight = torch.cat([w, (w * module.binary_masks()).reshape(-1, w.shape[1])])             # [F; G_1 .. G_4]: one GEMM of 5h rows
     return module.down_proj(SwimgluAct.apply(k, F.linear(x, weight), extra))
