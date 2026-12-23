@@ -127,9 +127,11 @@ listed in [docs/config.md](docs/config.md#shipped-configs).
 pip install -r requirements.txt
 python fetch.py train              # the FLUX.2 VAE and C-RADIO into data/models/ (they are not in a checkpoint); `python fetch.py --check` says what this machine lacks
 
-python edit_img.py runs/img/best.pt in.png out.png --edit "apply warm_sunset, then exposure +0.5" --not "do not change the colors"
-python edit_img.py model.srs in.png out.png --edit "tint towards #ff8800 by 0.4" --effort high --stages stages --preview-every 4
+python edit_img.py runs/img/best.pt in.png out.png --edit "apply warm_sunset, then exposure +0.5" --not "do not change the colors" --trust-remote-code
+python edit_img.py model.srs in.png out.png --edit "tint towards #ff8800 by 0.4" --effort high --stages stages --preview-every 4 --trust-remote-code
 ```
+
+`--trust-remote-code` is needed by every command that runs C-RADIO (the editing scripts, `--prepare`, `--evaluate`): its code runs only when you say so, and a file never says it for you.
 
 Without `--vae` and `--radio` the two networks come from the files of a full `.srs`, else from where the training run kept them (a checkpoint records that), else from the hub by id. Pass
 the folders `fetch.py` made to name others: `--vae data/models/FLUX.2-klein-4B --radio data/models/C-RADIOv4-SO400M`. C-RADIO's code runs only with `--trust-remote-code`, also from a bundle.
@@ -168,6 +170,23 @@ python train.py --config $C --init-donor runs/donor.pt --tokenizer runs/tok/toke
 python train.py --config $C --cache runs/cache --tokenizer runs/tok/tokenizer.json --init runs/init.pt --out runs/img
 ```
 
+A first run on any photos is the identity (`--stage base`: the source is the target, the command says there is nothing to do); the pairs of the teacher (`--stage sft`) continue
+from it. The stage of a run is that of its cache; `--init` takes the weights of the first run and starts a new optimizer and schedule (it is not a resume):
+
+```bash
+python train.py --config $C --prepare photos/ --cache runs/base --stage base --trust-remote-code
+python train.py --config $C --cache runs/base --tokenizer runs/tok/tokenizer.json --out runs/base-run
+python train.py --config $C --prepare photos/ --cache runs/sft --stage sft --trust-remote-code
+python train.py --config $C --cache runs/sft --tokenizer runs/tok/tokenizer.json --init runs/base-run/best.pt --out runs/sft-run
+```
+
+A long run goes in the background; the log of a run is `<out>/train.log`. A shell alias for `python` is not seen by `nohup`: give it the interpreter's path.
+
+```bash
+nohup /path/to/python train.py --config $C --cache runs/cache --tokenizer runs/tok/tokenizer.json --out runs/img > runs/stdout.log 2>&1 &
+tail -f runs/img/train.log          # appears after the model and the cache are loaded
+```
+
 How the examples are made:
 
 - **Exact targets.** A pair is a photo, a command and what the teacher's program made of it; the target is not a guess.
@@ -189,8 +208,8 @@ to 48 GB and more (2.5B-A250M); none of them has been trained yet. Running a tra
 ## In the browser
 
 ```bash
-python pack.py runs/img/best.pt                       # -> runs/img/best.srs
-python serve.py runs/img/best.srs --web --open        # http://127.0.0.1:8000/
+python pack.py runs/img/best.pt                       # -> runs/img/best.srs, with the VAE and C-RADIO inside (--no-full: without)
+python serve.py runs/img/best.srs --web --open --trust-remote-code        # http://127.0.0.1:8000/
 ```
 
 A black page with purple frames: on the left the source picture (choose, drop or paste), the four fields of the prompt with their token budgets, the effort and the
@@ -267,15 +286,16 @@ Every key and constraint: [docs/config.md](docs/config.md). How it works: [docs/
 
 ```bash
 pip install -r requirements.txt
+python fetch.py train                                     # the VAE and C-RADIO into data/models/, which the configs name; `python fetch.py --check` looks for what is missing
 
 python train.py --config configs/v0id-img-125m-a35m.yaml --build-tokenizer --tokenizer runs/tok/tokenizer.json
-python train.py --config configs/v0id-img-125m-a35m.yaml --prepare photos/ --cache runs/cache --stage sft
+python train.py --config configs/v0id-img-125m-a35m.yaml --prepare photos/ --cache runs/cache --stage sft --trust-remote-code
 python train.py --config configs/v0id-img-125m-a35m.yaml --cache runs/cache --tokenizer runs/tok/tokenizer.json --out runs/img
 
-python pack.py runs/img/best.pt                           # --dtype fp16 | nvfp4 | auto
-python edit_img.py runs/img/best.srs in.png out.png --edit "apply vivid"
-python chat.py runs/img/best.srs photo.png --out-dir edits
-python serve.py runs/img/best.srs --web --open
+python pack.py runs/img/best.pt                           # --dtype fp16 | nvfp4 | auto; --no-full leaves the VAE and C-RADIO out
+python edit_img.py runs/img/best.srs in.png out.png --edit "apply vivid" --trust-remote-code
+python chat.py runs/img/best.srs photo.png --out-dir edits --trust-remote-code
+python serve.py runs/img/best.srs --web --open --trust-remote-code
 ```
 
 > [!TIP]
@@ -325,7 +345,7 @@ tests/          pytest
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                    # about 430 tests, about a minute and a half
+pytest                    # about 450 tests, about a minute and a half
 pytest tests/test_img_fused.py tests/test_img_variants.py       # the kernels and the residual / PLE / kv_from variants
 ```
 

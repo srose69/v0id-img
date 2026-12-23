@@ -56,10 +56,14 @@ reads the K/V of an earlier one). All of them are keys in the YAML.
 ```bash
 C=configs/v0id-img-125m-a35m.yaml
 python train.py --config $C --build-tokenizer --tokenizer runs/tok/tokenizer.json        # the vocabulary, with the special tokens of the prompt
-python train.py --config $C --prepare photos/ --cache runs/cache --stage sft             # latents, features, statistics, targets
+python train.py --config $C --prepare photos/ --cache runs/cache --stage sft --trust-remote-code     # latents, features, statistics, targets
 python train.py --config $C --cache runs/cache --tokenizer runs/tok/tokenizer.json --out runs/img
-python train.py --config $C --evaluate runs/img/best.pt --cache runs/cache --out runs/report
+python train.py --config $C --evaluate runs/img/best.pt --cache runs/cache --out runs/report --trust-remote-code
 ```
+
+The `train:` section of the YAML can name the VAE, C-RADIO, the cache, the tokenizer and the run folder (`vae`, `radio`, `trust_remote_code`, `cache`, `tokenizer`, `out`, section "train" of
+[config.md](config.md)); with them written the commands shrink to `python train.py --config $C --prepare photos/` and `python train.py --config $C`. `--trust-remote-code` is what
+`trust_remote_code: true` does: C-RADIO's code runs only with it. The two stages chain through `--init` (below): `--stage base` first, then `--stage sft` with `--init <base run>/best.pt`.
 
 **Two stages.** `base`: the source is the target and the command says there is nothing to do, any photos, no teacher. `sft`: pairs `(x, command, y)` made by
 the teacher: operations on Lab (exposure, tone, colour, saturation, vignette, grain, sharpness, presets), run by ImageMagick, so the target is exact. The
@@ -122,10 +126,13 @@ host memory is the dense rest of the model plus the bundle), and the GEMMs of th
 ## 4. Running
 
 ```bash
-python edit_img.py model.srs in.png out.png --edit "apply warm_sunset" --not "do not change the colors" --effort high
-python chat.py model.srs photo.png --out-dir edits       # a conversation: every result is the next source
-python serve.py model.srs --web --open                   # the page, http://127.0.0.1:8000/
+python edit_img.py model.srs in.png out.png --edit "apply warm_sunset" --not "do not change the colors" --effort high --trust-remote-code
+python chat.py model.srs photo.png --out-dir edits --trust-remote-code       # a conversation: every result is the next source
+python serve.py model.srs --web --open --trust-remote-code                   # the page, http://127.0.0.1:8000/
 ```
+
+All three need `--trust-remote-code` for a model that runs through the real C-RADIO (the toy configs of the tests do not): the code of C-RADIO, also the copy inside a full bundle, runs only
+when the flag says so.
 
 **`edit_img.py`** edits one picture; `--stages DIR --preview-every N` writes the estimate of the picture every N steps. **`chat.py`** keeps the model, the VAE and
 C-RADIO loaded: a line is a command, `/scene /not /note` set the other fields, `/effort`, `/steps`, `/seed`, `/undo`, `/reset`, `/save`, `/open`.
