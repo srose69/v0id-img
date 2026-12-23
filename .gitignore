@@ -1,0 +1,21 @@
+__pycache__/
+*.pyc
+tests/.kernels/
+# the generated source of the kernels of a model is kept in kernels/<name>/ (the reference model's is in the repository); the compiled libraries are not
+kernels/*/*.so
+kernels/*/*.lock
+kernels/*/*.tmp
+runs/
+*.srs
+!models/*.srs
+data/
+.pytest_cache/
+*.pt
+
+# experiments and third-party reference code (the Engram demo and a test picture for tests/test_img_reference.py) are not part of the repository
+poc/
+tests/reference/
+pytest_*.log
+
+# the design notes are kept outside the repository
+/v0id-img.md

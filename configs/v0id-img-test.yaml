@@ -1,0 +1,37 @@
+# Every feature at toy size, for the tests and smoke runs: both expert kinds, attention, a shared expert, an SSM state, a bank, a
+# looped trunk (inner 3, outer 2 trained and 3 at inference), a 4-channel toy VAE. head_dim is 32 (axes 8 x 4).
+arch: v0id-img
+name: v0id-img-test
+vocab_size: 512
+dim: 128
+embedding_dim: 64
+norm_eps: 1.0e-6
+rope: {axes_dims: [8, 8, 8, 8], theta: 10000}
+vae: {name: toy, latent_channels: 4, stride: 8, patch: 2}
+radio: {name: toy, dim: 24}
+prompt:
+  fields: {scene: 8, edit: 8, not: 4, note: 4}
+  stats: {tokens: true, continuous: 4}
+text_layers: {count: 2, heads: 4, kv_heads: 2, hidden: 128}
+modulator: {bottleneck: 32}
+loops: {train: 2, infer: 3}
+deep_supervision: true
+bank: {orders: [2, 3], heads_per_order: 2, table: 256, seed: 0, row_dim: 16, read_dim: 16, top_k: 2, bias_lr: 0.01}
+init: {weak_std: 0.02}
+blocks:
+  - {attn: {heads: 4, kv_heads: 2, head_dim: 32}, dw: {dilation: 1}, shared: {hidden: 64}, ffn: {kind: swiglu, hidden: 48, experts: 6, top_k: 2, min_new: 1, router_bias_lr: 0.01}, loops: 3, ssm: {rank: 16, state: 4}, memory: true}
+  - {attn: null, dw: {dilation: 2}, shared: {hidden: 64}, ffn: {kind: swimglu, hidden: 48, experts: 6, top_k: 2, min_new: 1, router_bias_lr: 0.01}, loops: {train: 3, infer: 4}, ssm: {rank: 16, state: 4}, memory: true}
+flow: {steps: 4, sigma: {dist: logit_normal, mean: 0.0, std: 1.0}}
+
+train:
+  stage: base
+  optim: adamw
+  steps: 20
+  warmup: 2
+  batch_size: 2
+  grad_accum: 1
+  crop: [64, 64]
+  lr: 1.0e-3
+  checkpoint: none
+  eval_every: 10
+  log_every: 5

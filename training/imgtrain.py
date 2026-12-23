@@ -1,0 +1,406 @@
+"""Train v0id-img, the editor of pictures by a text command: ``python train.py --config configs/X.yaml ...`` (train.py is the entry of this module). One mode flag chooses what to do; without one it trains:
+
+  python train.py --config C.yaml --build-tokenizer --tokenizer DIR/tokenizer.json        the vocabulary (with the special tokens of the prompt)
+  python train.py --config C.yaml --prepare PHOTOS --cache CACHE [--stage base|sft]         latents, features, statistics and targets of the photos
+  python train.py --config C.yaml --cache CACHE --tokenizer DIR/tokenizer.json              train (stage and the rest come from the `train:` section)
+  python train.py --config C.yaml --evaluate RUN/best.pt --cache CACHE --out REPORT         colour, content, identity gate, commands, routes
+  python train.py --config C.yaml --init-donor donor.pt --tokenizer T --out init.pt         experts from a SwiGLU donor (model/donor.py)
+
+The model and the training settings come from one YAML; the `train:` section supplies the defaults of the flags and a flag wins. Stage ``base``:
+the source is the target and the command says there is nothing to do (any photos); stage ``sft``: pairs made by the teacher (training/imgteacher.py).
+A run folder holds train.log, history.jsonl, config.json, args.json, tokenizer.json, metrics.json, best.pt and last.pt (the best validation flow loss
+and the latest state with the optimizer).
+"""
+import argparse
+from datetime import datetime
+import json
+import math
+from pathlib import Path
+import random
+import signal
+import time
+
+import numpy as np
+import torch
+from tokenizers import Tokenizer
+from torch import nn
+
+from model import build_model, config_to_dict, load_config, train_section
+from . import data as D
+from . import imgdata as ID
+from . import imgflow as FL
+from . import imgprompt as P
+from . import imgteacher as T
+from .imgcodec import make_codec, make_radio
+from .imgloss import compute_losses
+from .imgrun import FORMAT, load_weights, qat_include, save_checkpoint
+from .logging import RunLogger
+from .optim import build_optimizer
+
+FLAGS = (('stage', str), ('optim', str), ('steps', int), ('warmup', int), ('batch_size', int), ('grad_accum', int), ('lr', float), ('muon_lr', float),
+         ('weight_decay', float), ('clip', float), ('checkpoint', str), ('kernels', bool), ('validation_fraction', float), ('eval_every', int), ('eval_examples', int),
+         ('patience', int), ('log_every', int), ('seed', int), ('threads', int))
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    what = p.add_mutually_exclusive_group()
+    what.add_argument('--prepare', type=Path, metavar='PHOTOS', help='write the cache of a folder of photos')
+    what.add_argument('--build-tokenizer', action='store_true', help='train the vocabulary and write it to --tokenizer')
+    what.add_argument('--evaluate', type=Path, metavar='CKPT', help='measure a checkpoint on a split of --cache; the report goes to --out')
+    what.add_argument('--init-donor', type=Path, metavar='DONOR.pt', help='write a checkpoint whose experts come from a donor (to --out)')
+    p.add_argument('--config', type=Path, required=True)
+    p.add_argument('--cache', type=Path, help='the folder written by --prepare')
+    p.add_argument('--tokenizer', type=Path, help='tokenizer.json')
+    p.add_argument('--out', type=Path, help='the run folder (default runs/img-STAGE-NAME-TIME); a report folder or a checkpoint for the other modes')
+    p.add_argument('--init', type=Path, help='start from the weights of a checkpoint (a fresh optimizer)')
+    p.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
+    p.add_argument('--vae', help='a hub id or a folder of the FLUX.2 VAE (ignored by the toy codec)')
+    p.add_argument('--trust-remote-code', action='store_true', help='C-RADIO runs the code of its repository: allow it')
+    p.add_argument('--log-json', action='store_true')
+    for name, kind in FLAGS:
+        if kind is bool:
+            p.add_argument('--' + name.replace('_', '-'), action=argparse.BooleanOptionalAction)
+        else:
+            p.add_argument('--' + name.replace('_', '-'), type=kind)
+    p.add_argument('--crop', type=int, nargs=2, metavar=('W', 'H'), help='the training crop in pixels, multiples of 16')
+    p.add_argument('--qat-scale', choices=('ue5m3', 'e4m3'))
+    prepare = p.add_argument_group('--prepare')
+    prepare.add_argument('--per-source', type=int, default=4, help='sft: programs per photo (the identity is one of them)')
+    prepare.add_argument('--captions', type=Path, help='JSON {file name: description of the scene} for the field `scene`')
+    prepare.add_argument('--limit', type=int)
+    tok = p.add_argument_group('--build-tokenizer')
+    tok.add_argument('--texts', type=Path, nargs='*', help='more lines for the vocabulary')
+    tok.add_argument('--vocab-size', type=int)
+    tok.add_argument('--synthetic', type=int, default=2000, help='programs of the teacher rendered into the corpus')
+    ev = p.add_argument_group('--evaluate')
+    ev.add_argument('--split', default='val')
+    ev.add_argument('--steps-sampler', type=int, help='steps of the sampler (default: flow.steps)')
+    ev.add_argument('--outer', type=int, help='iterations of the outer loop (default: the config)')
+    ev.add_argument('--inner', type=int, help='iterations of the inner loop of every block (default: the config)')
+    p.add_argument('--radio-dim', type=int, help='--init-donor: D of C-RADIO when the config says radio.dim: null')
+    section = train_section(p.parse_known_args(argv)[0].config)
+    p.set_defaults(**{key: section[key] for key, _ in FLAGS}, qat_scale=section['qat_scale'], crop=section['crop'])
+    args = p.parse_args(argv)
+    args.section = section
+    if min(args.steps, args.batch_size, args.grad_accum, args.eval_every, args.log_every, args.threads) < 1 or not 0 <= args.warmup < args.steps \
+            or args.patience < 0 or args.eval_examples < 0:
+        p.error('invalid training settings; require 0 <= warmup < steps and positive sizes')
+    args.mode = 'prepare' if args.prepare else 'build-tokenizer' if args.build_tokenizer else 'evaluate' if args.evaluate else \
+        'init-donor' if args.init_donor else 'train'
+    need = {'prepare': ('cache',), 'build-tokenizer': ('tokenizer',), 'evaluate': ('cache', 'out'), 'init-donor': ('tokenizer', 'out'),
+            'train': ('cache', 'tokenizer')}[args.mode]
+    missing = [name for name in need if getattr(args, name) is None]
+    if missing:
+        p.error(f'--{args.mode} needs ' + ', '.join('--' + m for m in missing))
+    return args
+
+
+def settings(args):
+    """The ``train:`` section with the flags on top (the nested loss and empty_rate come from the section)."""
+    section = dict(args.section)
+    for name, _ in FLAGS:
+        section[name] = getattr(args, name)
+    section['crop'], section['qat_scale'] = list(args.crop), args.qat_scale
+    return section
+
+
+# ------------------------------------------------------------------------------------------------------------------ the data side
+def synthesize_texts(count, seed):
+    """The commands of the teacher in both languages: the corpus the vocabulary is trained on (with the lines of ``--texts``)."""
+    rng = np.random.default_rng(seed)
+    texts = []
+    for _ in range(count):
+        program = T.random_program(rng, exclude_rate=0.5, strength_rate=0.5)
+        for lang in T.LANGS:
+            texts.extend(v for v in T.render(program, lang, int(rng.integers(0, 2))).values() if v)
+    return texts
+
+
+def build_tokenizer(args, cfg):
+    texts = synthesize_texts(args.synthetic, args.seed)
+    for path in args.texts or []:
+        texts.extend(line.strip() for line in path.read_text(encoding='utf-8').splitlines() if line.strip())
+    tokenizer = D.train_tokenizer(texts, args.vocab_size or cfg.vocab_size)
+    args.tokenizer.parent.mkdir(parents=True, exist_ok=True)
+    tokenizer.save(str(args.tokenizer))
+    print(f'{args.tokenizer}: {tokenizer.get_vocab_size()} tokens from {len(texts)} texts')
+
+
+def prepare_cache(args, cfg, section):
+    device = torch.device(args.device)
+    sources = ID.list_images(args.prepare)
+    if not sources:
+        raise SystemExit(f'no pictures in {args.prepare}')
+    captions = json.loads(args.captions.read_text(encoding='utf-8')) if args.captions else None
+    count = ID.prepare(args.cache, sources, cfg, make_codec(cfg, args.vae, device), make_radio(cfg, args.trust_remote_code, device), stage=section['stage'],
+                       crop=tuple(section['crop']), per_source=args.per_source, seed=section['seed'], validation_fraction=section['validation_fraction'],
+                       empty_rate=section['empty_rate'], captions=captions, device=device, limit=args.limit)
+    print(f'{count} samples in {args.cache}')
+
+
+# ------------------------------------------------------------------------------------------------------------------ training
+def learning_rate_factor(step, steps, warmup):
+    if warmup and step <= warmup:
+        return step / warmup
+    progress = min(1., (step - warmup) / max(1, steps - warmup))
+    return .1 + .9 * .5 * (1 + math.cos(math.pi * progress))
+
+
+def to_device(batch, device):
+    return {k: v.to(device) for k, v in batch.items()}
+
+
+def effort_picker(cfg, section, seed):
+    """``train.effort_mix`` -> a function that draws (outer, inner) for a step of training: the loops of an effort level chosen by its share, a level's null meaning
+    what inference runs (as everywhere else); None, None (the trained loops) without a mix. The model then learns to work with every number of iterations it will be
+    asked for."""
+    mix = section['effort_mix']
+    if not mix:
+        return lambda: (None, None)
+    levels = cfg.effort_levels
+    unknown = sorted(set(mix) - set(levels))
+    if unknown:
+        raise ValueError(f'train.effort_mix: {unknown} are not efforts of the model {list(levels)}')
+    rng = random.Random(seed)
+    names = list(mix)
+    shares = [mix[name] for name in names]
+    return lambda: (lambda level: (level.outer or cfg.loops.infer, level.inner or 'infer'))(levels[rng.choices(names, shares)[0]])
+
+
+def sample_loss(model, codec, batch, cfg, section, grid, generator=None, loops=(None, None)):
+    """One flow-matching draw of sigma and noise for every item of the batch: the total loss and its terms. loops: (outer, inner) iterations of the trunk."""
+    z_y, device = batch['z_y'], batch['z_y'].device
+    sigma = FL.sample_sigma(z_y.shape[0], cfg.flow.sigma, device=device, generator=generator)
+    noisy, target = FL.make_noisy(z_y, sigma, torch.randn(z_y.shape, device=device, generator=generator))
+    prefix = model.encode_prompt(batch['ids'], batch['stat_vec'])
+    out = model(noisy, batch['z_x'], batch.get('f_x'), sigma, prefix, grid, slots=batch['slots'], outer=loops[0], inner=loops[1], vgrams=batch.get('vgrams'))
+    valid = torch.from_numpy(P.valid_text_mask(batch['ids'].cpu().numpy(), cfg.prompt)).to(device)[:, :cfg.prompt.text_len]
+    pooled = model.pooled_text(prefix, valid)
+    return compute_losses(model, codec, out, noisy, sigma, target, grid, prefix, pooled, batch['y_img'], batch['y_stats'], section['loss'],
+                          checkpoint_decode=section['checkpoint'] == 'block')
+
+
+@torch.inference_mode()
+def validate(model, codec, dataset, cfg, section, grid, device, amp, batch_size, limit=0):
+    """The terms of the loss on a fixed sample of the validation split (fixed noise): ``fm`` is the monitored one."""
+    model.eval()
+    indices = list(range(len(dataset)))
+    if limit and limit < len(indices):
+        indices = indices[::max(1, len(indices) // limit)][:limit]
+    generator = torch.Generator(device=device).manual_seed(1234)
+    sums, count = {}, 0
+    for start in range(0, len(indices), batch_size):
+        batch = to_device(ID.collate([dataset[i] for i in indices[start:start + batch_size]]), device)
+        with amp():
+            _, terms = sample_loss(model, codec, batch, cfg, section, grid, generator)
+        for key, value in terms.items():
+            sums[key] = sums.get(key, 0.0) + value * len(batch['ids'])
+        count += len(batch['ids'])
+    model.train()
+    return {key: value / count for key, value in sums.items()}
+
+
+def training_loader(dataset, section, device):
+    """The batches of the training split, made ahead on the CPU: ``threads`` workers read the samples, build the ids, the slots of the banks and the hashes of the
+    n-grams, and keep ``prefetch`` batches per worker ready in memory while the device computes (on a CPU device the batches are made in the loop)."""
+    workers = section['threads'] if device.type == 'cuda' else 0
+    ahead = {'prefetch_factor': max(1, section['prefetch']), 'persistent_workers': True} if workers and section['prefetch'] else {}
+    return torch.utils.data.DataLoader(dataset, batch_size=section['batch_size'], shuffle=True, drop_last=len(dataset) >= section['batch_size'], num_workers=workers,
+                                       collate_fn=ID.collate, pin_memory=device.type == 'cuda', **ahead)
+
+
+def fit_visual_bank(model, dataset, samples):
+    """The principal components of the latents of the source of the first ``samples`` samples of the training split: the codes of the visual bank."""
+    count = min(samples, len(dataset))
+    model.vbank.fit(torch.cat([dataset[i]['z_x'].reshape(-1, model.vbank.channels) for i in range(count)]))
+
+
+def load_init(path):
+    checkpoint = torch.load(path, map_location='cpu', weights_only=False)
+    if checkpoint.get('format') != FORMAT:
+        raise ValueError(f"{path}: not a v0id-img checkpoint (format {checkpoint.get('format')!r})")
+    return checkpoint
+
+
+def train(args, cfg, section):
+    random.seed(section['seed'])
+    torch.manual_seed(section['seed'])
+    device = torch.device(args.device)
+    if device.type == 'cuda':
+        if not torch.cuda.is_available():
+            raise RuntimeError('CUDA requested but unavailable')
+        torch.cuda.set_device(device if device.index is not None else torch.cuda.current_device())
+    tokenizer = Tokenizer.from_file(str(args.tokenizer))
+    cfg = load_config(args.config, vocab_size=tokenizer.get_vocab_size())
+    meta = json.loads((args.cache / 'meta.json').read_text())
+    section = {**section, 'stage': meta['stage']}                        # the stage of the run is that of the data it trains on
+    grid = tuple(meta['grid'])
+    hasher = P.BankHasher(tokenizer, cfg.bank) if cfg.bank is not None else None
+    vhasher = P.VGramHasher(tokenizer, cfg.vbank) if cfg.vbank is not None else None
+    train_set = ID.CacheDataset(args.cache, 'train', cfg, tokenizer, hasher, section['empty_rate'], train=True, seed=section['seed'], vhasher=vhasher,
+                                in_ram=section['cache_in_ram'])
+    validation = ID.CacheDataset(args.cache, 'val', cfg, tokenizer, hasher, vhasher=vhasher, in_ram=section['cache_in_ram'])
+    if not len(train_set):
+        raise SystemExit(f'{args.cache}/train is empty: run --prepare first')
+    if not len(validation):
+        raise SystemExit(f'{args.cache}/val is empty: raise validation_fraction and run --prepare again')
+    loader = training_loader(train_set, section, device)
+
+    output = args.out or Path('runs') / f"img-{section['stage']}-{cfg.name}-{datetime.now():%Y%m%d-%H%M%S}"
+    output.mkdir(parents=True, exist_ok=False)
+    tokenizer.save(str(output / 'tokenizer.json'))
+    (output / 'config.json').write_text(json.dumps(config_to_dict(cfg), indent=1) + '\n')
+    run_args = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items() if k != 'section'}
+    (output / 'args.json').write_text(json.dumps(run_args, indent=1) + '\n')
+    log = RunLogger(output, args.log_json)
+
+    # ---- model + optimizer
+    model = build_model(cfg, radio_dim=meta.get('radio_dim'))
+    qat = section['optim'] == 'adamwqat'
+    init = load_init(args.init) if args.init else None
+    converted = init is not None and any(k.endswith('.nvfp4_data') for k in init['state'])
+    if converted and not qat:
+        raise ValueError('the init checkpoint holds NVFP4 weights; train it with --optim adamwqat')
+    if init is not None:
+        load_weights(model, init['state'], device, strict=False)           # converts the model first when the checkpoint is NVFP4
+    if model.vbank is not None and not bool(model.vbank.fitted):
+        fit_visual_bank(model, train_set, section['vbank_fit'])
+    if qat and not converted:
+        from .qat import convert_to_qat
+        convert_to_qat(model, device, scale_dtype=section['qat_scale'], include=qat_include)
+    model.to(device).train()
+    model.set_checkpointing(section['checkpoint'] == 'block')
+    if section['kernels'] and device.type == 'cuda':
+        model.enable_kernels(inference=False)                  # the weights change at every step: no dense caches of the inference path
+    codec = make_codec(cfg, args.vae, device)
+    optimizer = build_optimizer(model, section['optim'], device, section['lr'], section['weight_decay'], muon_lr=section['muon_lr'])
+    amp_dtype = torch.bfloat16 if device.type == 'cuda' and torch.cuda.is_bf16_supported() else None
+    amp = lambda: torch.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_dtype is not None)
+    started = time.monotonic()
+    log('start', stage=section['stage'], model=cfg.name, parameters=model.parameter_count(), device=str(device), optimizer=section['optim'], qat=qat,
+        steps=section['steps'], batch_size=section['batch_size'], grad_accum=section['grad_accum'], lr=section['lr'], warmup=section['warmup'],
+        patience=section['patience'], data={'train': f'{len(train_set)} samples of {args.cache}, grid {grid[0]}x{grid[1]}', 'validation': f'{len(validation)} samples'},
+        output=str(output), init=str(args.init) if args.init else None)
+
+    best_loss, best_step, stale, step, samples, seen = None, 0, 0, 0, 0, 0
+    stop = False
+
+    def request_stop(signum, frame):
+        nonlocal stop
+        stop = True
+
+    signal.signal(signal.SIGINT, request_stop)
+    signal.signal(signal.SIGTERM, request_stop)
+
+    def checkpoint(with_optimizer):
+        payload = {'format': FORMAT, 'stage': section['stage'], 'config': config_to_dict(cfg), 'state': model.state_dict(), 'step': step, 'best_step': best_step,
+                   'best_loss': best_loss, 'seen_samples': seen, 'args': run_args, 'qat': qat, 'tokenizer_json': tokenizer.to_str(),
+                   'radio_dim': meta.get('radio_dim'), 'meta': meta, 'train': {k: v for k, v in section.items()}}
+        if with_optimizer:
+            payload['optimizer'] = optimizer.state_dict()
+        return payload
+
+    initial = validate(model, codec, validation, cfg, section, grid, device, amp, section['batch_size'], section['eval_examples'])
+    best_loss = initial['fm']
+    log('validation', step=0, validation=initial, seconds=time.monotonic() - started)
+    save_checkpoint(output / 'best.pt', checkpoint(False))
+
+    generator = torch.Generator(device=device).manual_seed(section['seed'])
+    pick_loops = effort_picker(cfg, section, section['seed'])
+    iterator = iter(loader)
+    interval = {'loss': 0.0, 'terms': {}, 'count': 0, 'start': time.monotonic()}
+    reason = 'max_steps'
+    for step in range(1, section['steps'] + 1):
+        factor = learning_rate_factor(step, section['steps'], section['warmup'])
+        optimizer.set_lr_factor(factor)
+        optimizer.zero_grad()
+        for _ in range(section['grad_accum']):
+            try:
+                batch = next(iterator)
+            except StopIteration:
+                iterator = iter(loader)
+                batch = next(iterator)
+            with amp():
+                loss, terms = sample_loss(model, codec, to_device(batch, device), cfg, section, grid, generator, pick_loops())
+            if not torch.isfinite(loss).item():
+                raise FloatingPointError('nonfinite loss')
+            (loss / section['grad_accum']).backward()
+            n = len(batch['ids'])
+            samples += n
+            seen += n
+            interval['loss'] += float(loss) * n
+            interval['count'] += n
+            for key, value in terms.items():
+                interval['terms'][key] = interval['terms'].get(key, 0.0) + value * n
+        grad_norm = nn.utils.clip_grad_norm_(model.parameters(), section['clip'], error_if_nonfinite=True)
+        optimizer.step()
+        model.update_router_bias()
+        if step % section['log_every'] == 0 or step == section['steps'] or stop:
+            seconds, count = time.monotonic() - interval['start'], interval['count']
+            log('train', step=step, epoch=samples / len(train_set), loss=interval['loss'] / count, terms={k: v / count for k, v in interval['terms'].items()},
+                lr=section['lr'] * factor, grad_norm=grad_norm.item(), seen_samples=seen, samples_per_second=count / seconds, seconds=time.monotonic() - started,
+                peak_gpu_mib=torch.cuda.max_memory_allocated(device) / 2**20 if device.type == 'cuda' else None)
+            interval = {'loss': 0.0, 'terms': {}, 'count': 0, 'start': time.monotonic()}
+        if step % section['eval_every'] == 0 or step == section['steps']:
+            evaluation_start = time.monotonic()
+            metrics = validate(model, codec, validation, cfg, section, grid, device, amp, section['batch_size'], section['eval_examples'])
+            improved = metrics['fm'] < best_loss
+            stale = 0 if metrics['fm'] < best_loss - .001 else stale + 1
+            if improved:
+                best_loss, best_step = metrics['fm'], step
+                save_checkpoint(output / 'best.pt', checkpoint(False))
+            save_checkpoint(output / 'last.pt', checkpoint(True))
+            log('validation', step=step, validation=metrics, best_loss=best_loss, best_step=best_step, improved=improved, stale=stale,
+                seconds=time.monotonic() - started)
+            interval['start'] += time.monotonic() - evaluation_start
+            if section['patience'] and stale >= section['patience']:
+                reason = 'early_stopping'
+                break
+        if stop:
+            reason = 'signal'
+            break
+    save_checkpoint(output / 'last.pt', checkpoint(True))
+    summary = {'stage': section['stage'], 'reason': reason, 'last_step': step, 'best_step': best_step, 'best_loss': best_loss, 'seen_samples': seen,
+               'seconds': time.monotonic() - started}
+    (output / 'metrics.json').write_text(json.dumps(summary, indent=1) + '\n')
+    log('finished', **summary)
+
+
+# ------------------------------------------------------------------------------------------------------------------ the other modes
+def evaluate_checkpoint(args):
+    from .imgmetrics import evaluate, format_report
+    report = evaluate(args.evaluate, args.cache, args.split, args.limit, args.steps_sampler, args.device, args.vae, args.trust_remote_code, args.seed,
+                      args.outer, args.inner)
+    args.out.mkdir(parents=True, exist_ok=True)
+    (args.out / 'report.json').write_text(json.dumps(report, indent=1))
+    print(format_report(report))
+
+
+def init_from_donor(args):
+    """The donor file is a torch file ``{'blocks': {block index (0-based): {'donor': {'experts': [(G, U, D), ...], 'shared': (G, U, D)},
+    'calibration': {'experts': [tokens or None, ...], 'shared': tokens}}}}`` (model/donor.py); blocks that are not in it keep their initial
+    weights. Continue from the checkpoint with ``--init``."""
+    from model.donor import init_block
+    tokenizer = Tokenizer.from_file(str(args.tokenizer))
+    cfg = load_config(args.config, vocab_size=tokenizer.get_vocab_size())
+    model = build_model(cfg, radio_dim=args.radio_dim)
+    donor = torch.load(args.init_donor, map_location='cpu', weights_only=False)
+    report = {f'block{int(index) + 1}': init_block(model.blocks[int(index)], parts['donor'], parts['calibration']) for index, parts in donor['blocks'].items()}
+    save_checkpoint(args.out, {'format': FORMAT, 'stage': 'init', 'config': config_to_dict(cfg), 'state': model.state_dict(), 'step': 0, 'best_step': 0,
+                               'best_loss': None, 'seen_samples': 0, 'qat': False, 'tokenizer_json': tokenizer.to_str(), 'radio_dim': args.radio_dim,
+                               'report': report})
+    for block, experts in report.items():
+        modes = [e['mode'] for e in experts.values()]
+        print(f'{block}: ' + ', '.join(f'{m} {modes.count(m)}' for m in sorted(set(modes))))
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    cfg, section = load_config(args.config), settings(args)
+    {'prepare': lambda: prepare_cache(args, cfg, section), 'build-tokenizer': lambda: build_tokenizer(args, cfg), 'evaluate': lambda: evaluate_checkpoint(args),
+     'init-donor': lambda: init_from_donor(args), 'train': lambda: train(args, cfg, section)}[args.mode]()
+
+
+if __name__ == '__main__':
+    main()

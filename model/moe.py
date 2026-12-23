@@ -1,0 +1,108 @@
+"""The router and the experts of the inner loop.
+
+Time is explicit in the router: rho = sigmoid([u; read_{r-1}; temb] W_rt^(r)), a router and a selection bias of their own for every
+iteration r (the experts are shared). From the second iteration on, at least ``min_new`` experts of a token's set must be new: not in the
+set of the previous iteration. Weights are the original rho of the chosen set, normalised and multiplied by k. The balance is aux-loss-free:
+the bias of every (iteration, expert) follows the load of that iteration."""
+import torch
+from torch import nn
+
+from .common import weak_
+from .experts import make_expert
+
+
+class IterMoE(nn.Module):
+    def __init__(self, dim, ffn, iterations, mem_dim, weak_std):
+        super().__init__()
+        self.experts_n, self.top_k, self.min_new, self.iterations = ffn.experts, ffn.top_k, ffn.min_new, iterations
+        self.bias_rate = ffn.router_bias_lr
+        self.router_weight = nn.Parameter(torch.randn(iterations, 3 * dim, ffn.experts) * 0.02)       # W_rt^(r), FP32
+        self.experts = nn.ModuleList([make_expert(ffn.kind, dim, ffn.hidden, mem_dim) for _ in range(ffn.experts)])
+        self.offset_scale = nn.Parameter(weak_(torch.empty(ffn.experts, dim), weak_std))               # a_e
+        self.offset_shift = nn.Parameter(weak_(torch.empty(ffn.experts, dim), weak_std))               # c_e
+        self.register_buffer('selection_bias', torch.zeros(iterations, ffn.experts))                   # b_{r,e}
+        self.register_buffer('assignment_counts', torch.zeros(iterations, ffn.experts, dtype=torch.long))
+        self.register_buffer('last_counts', torch.zeros(iterations, ffn.experts, dtype=torch.long))
+        self.register_buffer('num_updates', torch.zeros((), dtype=torch.long))
+        self.dim = dim
+
+    def slot(self, r):
+        """The router (and bias) of iteration r (1-based); iterations beyond the trained ones use the last."""
+        return min(r, self.iterations) - 1
+
+    def logits(self, u, read, temb, r):
+        """The pre-activations of the router [B, N, E] in float32: [u; read; temb] W_rt^(r)."""
+        w = self.router_weight[self.slot(r)].float()
+        d = self.dim
+        logits = u.float() @ w[:d] + temb.float()[:, None, :] @ w[2 * d:]
+        if read is not None:
+            logits = logits + read.float() @ w[d:2 * d]
+        return logits
+
+    def affinity(self, u, read, temb, r):
+        """rho [B, N, E] in float32."""
+        return self.logits(u, read, temb, r).sigmoid()
+
+    def observe(self, indices, r):
+        """Called with the experts chosen for every token [B, N, k] of iteration r by every path (PyTorch, kernels): a place to attach a probe."""
+
+    def choose(self, rho, r, prev):
+        """-> indices [B, N, k], weights [B, N, k]. prev: indices of the previous iteration or None."""
+        score = rho + self.selection_bias[self.slot(r)]
+        if prev is None or r == 1:
+            indices = torch.topk(score, self.top_k, dim=-1).indices
+        else:
+            taken = torch.zeros_like(rho, dtype=torch.bool).scatter(-1, prev, True)
+            new = torch.topk(score.masked_fill(taken, float('-inf')), self.min_new, dim=-1).indices
+            rest_k = self.top_k - self.min_new
+            if rest_k:
+                chosen = torch.zeros_like(taken).scatter(-1, new, True)
+                rest = torch.topk(score.masked_fill(chosen, float('-inf')), rest_k, dim=-1).indices
+                indices = torch.cat([new, rest], -1)
+            else:
+                indices = new
+        picked = rho.gather(-1, indices)
+        weights = picked / picked.sum(-1, keepdim=True).clamp_min(1e-9) * self.top_k
+        self.observe(indices, r)
+        if self.training:
+            with torch.no_grad():
+                self.assignment_counts[self.slot(r)].add_(torch.bincount(indices.reshape(-1), minlength=self.experts_n))
+        return indices, weights
+
+    def apply(self, u, indices, weights, mem=None):
+        """z_i = sum_{e in S_i} g_{i,e} f_e(u_i (1 + a_e) + c_e, r_i). u [B, N, d], mem [B, N, d_r] or None."""
+        shape = u.shape
+        flat, idx, w = u.reshape(-1, shape[-1]), indices.reshape(-1, self.top_k), weights.reshape(-1, self.top_k)
+        memory = None if mem is None else mem.reshape(-1, mem.shape[-1])
+        out = None
+        for e, expert in enumerate(self.experts):
+            token, slot = torch.where(idx == e)
+            if not token.numel():
+                continue
+            x = flat[token] * (1 + self.offset_scale[e].to(flat.dtype)) + self.offset_shift[e].to(flat.dtype)
+            y = expert(x, None if memory is None else memory[token]) * w[token, slot, None].to(flat.dtype)
+            if out is None:
+                out = torch.zeros(flat.shape, device=flat.device, dtype=y.dtype)
+            out = out.index_add(0, token, y)
+        if out is None:
+            out = torch.zeros_like(flat)
+        return out.reshape(shape)
+
+    @torch.no_grad()
+    def update_router_bias(self):
+        """b_{r,e} += lr * sign(mean_load - load_{r,e}), per iteration; an iteration that saw no tokens keeps its bias."""
+        if not self.training:
+            return
+        counts = self.assignment_counts.float()
+        active = counts.sum(-1) > 0
+        if not active.any():
+            return
+        step = self.bias_rate * (counts.mean(-1, keepdim=True) - counts).sign()
+        self.selection_bias.add_(step * active[:, None])
+        self.last_counts.copy_(self.assignment_counts)
+        self.assignment_counts.zero_()
+        self.num_updates.add_(1)
+
+    def stats(self):
+        return {'bias': self.selection_bias.detach().cpu().tolist(), 'last_counts': self.last_counts.detach().cpu().tolist(),
+                'updates': int(self.num_updates.item())}

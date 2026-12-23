@@ -1,0 +1,16 @@
+torch>=2.16
+numpy>=2.5
+tokenizers>=0.23,<1.0     # 1.0 reworks the Python API (no Tokenizer.encode, no trainers) and calls itself "not for release yet"
+pyyaml>=6.0.5
+
+# runtime: cpp backend needs g++ / clang++; cuda backend: nvcc and g++ <= 12
+# v0id-img: pillow (pictures), diffusers (the FLUX.2 VAE, and the reference tests), transformers (C-RADIO, the reference tests of Engram), sympy (the reference of Engram)
+pillow>=10
+# optional
+# diffusers>=0.43  transformers  sympy   train.py with the real VAE and RADIO; tests/test_img_reference.py
+# nvfp4effma                    NVFP4 on cards without native FP4 (sm_50 and up): the GEMMs of the experts of an .srs at inference (kept at 4 bits on the card, --fp4 auto),
+#                               pack.py --dtype nvfp4, NVFP4 QAT. Without it the experts run on dense weights. github.com/srose69/nvfp4effma: a wheel is built for one torch and one CUDA
+# mlops-optimizers              --optim adamw on CUDA via mlops, --optim adamwqat (NVFP4 QAT; needs nvfp4effma)
+# pyarrow>=27                   --pt/--sft on .parquet and .arrow files
+# huggingface_hub>=2.8            --pt/--sft hf:owner/name, a dataset streamed from the Hub
+# pytest>=9.2, pytest-xdist>=3.9 tests (run in parallel by default, -n 0 for serial)
