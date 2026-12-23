@@ -1,0 +1,4 @@
+# The capture of a donor of the initialisation of the experts: python train.py --capture-donor DONOR_DIR (training/imgcapture.py).
+# The donor, the VAE it was trained with and its code come from: python fetch.py donor-b donor
+-r requirements.txt
+omegaconf>=2.3            # the config of a DSMoE donor and the objects its checkpoint holds

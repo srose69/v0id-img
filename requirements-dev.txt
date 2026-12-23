@@ -1,0 +1,5 @@
+# The tests: pytest (run in parallel by default, -n 0 for serial). tests/test_img_reference.py also needs the reference code (python fetch.py tests).
+-r requirements-donor.txt
+pytest>=9.0
+pytest-xdist>=3.8
+sympy>=1.13               # the reference of Engram imports it

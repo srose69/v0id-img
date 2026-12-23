@@ -125,10 +125,14 @@ listed in [docs/config.md](docs/config.md#shipped-configs).
 
 ```bash
 pip install -r requirements.txt
+python fetch.py train              # the FLUX.2 VAE and C-RADIO into data/models/ (they are not in a checkpoint); `python fetch.py --check` says what this machine lacks
 
 python edit_img.py runs/img/best.pt in.png out.png --edit "apply warm_sunset, then exposure +0.5" --not "do not change the colors"
 python edit_img.py model.srs in.png out.png --edit "tint towards #ff8800 by 0.4" --effort high --stages stages --preview-every 4
 ```
+
+Without `--vae` and `--radio` the two networks are taken from the hub by id (on a machine without network, or to keep them next to the project, pass the folders `fetch.py` made:
+`--vae data/models/FLUX.2-klein-4B --radio data/models/C-RADIOv4-SO400M --trust-remote-code`).
 
 The sides of the picture are cut to whole tokens (16 px). `--effort` is a level of the model; `--outer` and `--inner` set the iterations of the loops directly.
 
@@ -142,11 +146,24 @@ instead, `--fp4-act int8` trades a little noise for speed). The 2.5B-A250M confi
 ## Train it on your own photos
 
 ```bash
+pip install -r requirements.txt && python fetch.py train
 C=configs/v0id-img-125m-a35m.yaml
+VAE="--vae data/models/FLUX.2-klein-4B --radio data/models/C-RADIOv4-SO400M --trust-remote-code"
 python train.py --config $C --build-tokenizer --tokenizer runs/tok/tokenizer.json
-python train.py --config $C --prepare photos/ --cache runs/cache --stage sft --trust-remote-code
+python train.py --config $C --prepare photos/ --cache runs/cache --stage sft $VAE
 python train.py --config $C --cache runs/cache --tokenizer runs/tok/tokenizer.json --out runs/img
-python train.py --config $C --evaluate runs/img/best.pt --cache runs/cache --out runs/report
+python train.py --config $C --evaluate runs/img/best.pt --cache runs/cache --out runs/report $VAE
+```
+
+The experts can start from a donor, a mixture of experts of SwiGLU experts (DSMoE), instead of from noise. `fetch.py` downloads the donor, the VAE it was trained with and its code;
+`--capture-donor` runs the donor over your photos and writes the experts and the tokens each of them received; `--init-donor` turns that into the starting checkpoint
+(the donor must be at least as wide as the model: DSMoE-B is 768 wide):
+
+```bash
+pip install -r requirements-donor.txt && python fetch.py donor-b donor
+python train.py --config $C --capture-donor data/models/DSMoE-B-E16 --images photos/ --out runs/donor.pt
+python train.py --config $C --init-donor runs/donor.pt --tokenizer runs/tok/tokenizer.json --out runs/init.pt --radio-dim 1152
+python train.py --config $C --cache runs/cache --tokenizer runs/tok/tokenizer.json --init runs/init.pt --out runs/img
 ```
 
 How the examples are made:
@@ -157,8 +174,9 @@ How the examples are made:
 - **A first stage without a teacher.** `--stage base` trains the identity on any photos before the pairs.
 
 > [!TIP]
-> `--trust-remote-code` lets the code of the C-RADIO repository run (it extracts the features of the source): read it first. It needs `timm` (and `setuptools` on Python 3.12).
-> `--radio DIR` and `--vae DIR` take folders downloaded beforehand. Without RADIO use a config with `radio: null`.
+> `--trust-remote-code` lets the code of the C-RADIO repository run (it extracts the features of the source): read it first. It needs `timm` (and `setuptools` on Python 3.12), which
+> `requirements.txt` names; `python fetch.py --check` looks for every library of the VAE and of C-RADIO in the interpreter you run it with.
+> `--radio DIR` and `--vae DIR` take the folders `fetch.py` made (or a hub id). Without RADIO use a config with `radio: null`.
 > For 4-bit weights trained as 4-bit set `optim: adamwqat` in the `train:` section (CUDA, `mlops-optimizers`); the shipped configs of the ladder do.
 > `train.effort_mix` trains with a random number of loops, so that `--effort high` is not an extrapolation.
 > `train.cache_in_ram` keeps the whole cache in memory, `train.prefetch` makes the next batches on the CPU while the card computes.
@@ -280,6 +298,7 @@ A faster kernel, a new operation of the teacher, a block feature or a better sam
 ## Layout
 
 ```
+fetch.py        downloads the VAE, C-RADIO, donors and their code into data/models/, and checks the libraries they run on (training/imgfetch.py)
 train.py        training of the image editor (arch: v0id-img goes to training/imgtrain.py)
 edit_img.py     one picture, a checkpoint or an .srs
 pack.py         checkpoint -> .srs
@@ -290,7 +309,8 @@ model/          the trunk: blocks, banks (bank.py, vbank.py), config.py, the ker
                 budget.py (`python -m model.budget`)
 configs/        the YAML of the models: a toy, the reference and the ladder from 125M to 2.5B
 kernels/        the generated kernels of a model with its sizes baked in (infer_*.cu, train_*.cu) and their libraries, one folder per model (v0id-img-ref's is kept)
-training/       img*.py: the prompt, the codecs, flow matching, the losses, the teacher, the data, the bundle, the session; QAT, optimizers, the log
+training/       img*.py: the prompt, the codecs, flow matching, the losses, the teacher, the data, the bundle, the session, the downloads and the capture of a donor; QAT, optimizers, the log
+requirements*.txt   the libraries: the model and its pipeline; + the capture of a donor; + the tests
 dynamik/        the build of kernels (nvcc, the cache, a file lock) and cuda_img.py, the generator and the loader of the kernels of v0id-img
 primitives/     cuda/img/ and cuda/train/: the kernels of the trunk
 text/           the tables of special tokens for the C text layer (gen_specials.py) and the layer itself
@@ -302,12 +322,14 @@ tests/          pytest
 ## Tests
 
 ```bash
-pytest                    # about 410 tests, about a minute and a half
+pip install -r requirements-dev.txt
+pytest                    # about 430 tests, about a minute and a half
 pytest tests/test_img_fused.py tests/test_img_variants.py       # the kernels and the residual / PLE / kv_from variants
 ```
 
 - `CUDA_VISIBLE_DEVICES=<gpu>` adds the kernels (`nvcc`), the NVFP4 experts of inference (`nvfp4effma`), and the NVFP4 QAT and the bundle of a QAT model (`mlops-optimizers` as well).
   Without `nvfp4effma` those tests are skipped and a bundle runs on dense weights.
-- `python -m pytest tests/test_img_reference.py` compares the sampler, the VAE and the bank with diffusers and Engram; it needs diffusers, transformers and sympy, and the code of Engram and a
-  test picture in `tests/reference/` (not in the repository; the tests that lack their reference are skipped).
+- `python -m pytest tests/test_img_reference.py` compares the sampler, the VAE and the bank with diffusers and Engram; it needs diffusers, transformers and sympy, and the code of Engram
+  (`python fetch.py tests`) and a test picture in `tests/reference/` (not in the repository; the tests that lack their reference are skipped).
+- The capture of a donor is tested on a small donor built from the real code of the donor (`python fetch.py donor-code`); without it, or without diffusers and omegaconf, those tests are skipped.
 - Kernel builds take a file lock (`dynamik/build.py`), so any number of workers may ask for the same kernels at once.

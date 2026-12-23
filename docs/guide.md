@@ -86,8 +86,12 @@ too. Validation always runs the configured loops, so its numbers compare between
 
 **From a donor.** `--init-donor` starts the experts from a SwiGLU mixture of experts (DSMoE): the width is cut by PCA, the neurons are chosen by importance, a
 SwiMGLU block gets the columns split between gate and value, and the output matrix is refitted on the tokens each expert got (`model/donor.py`). The donor file holds, per block,
-the weights of its experts and the tokens each expert received; capturing them from a concrete donor is not part of the repository. When the width is cut, an expert needs at
-least `dim` tokens for its PCA: one the donor's router sent fewer (the rare ones of a layer) keeps its initial weights, and the report written with the checkpoint counts them as
+the weights of its experts and the tokens each expert received. `--capture-donor DONOR_DIR --images PHOTOS` writes that file from a DSMoE donor (`training/imgcapture.py`): the photos
+go through the VAE the donor was trained with (256 x 256, centre crop), then through the donor at several noise levels (`--noise`, the unconditional class), and a hook on every
+MoE layer keeps the rows each routed expert received (`--per-expert` at most) and a sample for the shared one. The MoE layers of the donor go to the blocks at the same relative
+depth of the model, or to the blocks `--blocks 0,2,4,5,7` names. `python fetch.py donor-b donor` downloads the donor (DSMoE-S-E16 is 384 wide, DSMoE-B-E16 768), the SD VAE
+and the code of the donor (yhlleo/EfficientMoE at a pinned commit; third-party code that runs, as C-RADIO's does). The donor has to be at least as wide as the model: the width is
+only ever cut. When the width is cut, an expert needs at least `dim` tokens for its PCA: one the donor's router sent fewer (the rare ones of a layer) keeps its initial weights, and the report written with the checkpoint counts them as
 `untouched`. Captured from a 768-wide donor (100 photos, 8 noise levels, the unconditional class) for the 512-wide `125m-a35m`, 1 to 7 of the 16 experts of a block were such.
 
 **A run directory** holds `train.log`, `history.jsonl`, `config.json`, `args.json`, `tokenizer.json`, `metrics.json`, `best.pt` (the best validation flow
@@ -224,6 +228,8 @@ this behaviour is the useful one: a lower `lr` and a short `warmup` in the new r
 **An `.srs` is the denoiser, not the whole pipeline.** The bundle holds the config, the weights of the trunk, the prefix layers and the banks, and the tokenizer. The VAE
 (FLUX.2, `vae.name: flux2`) and C-RADIO (`radio.name`) are **not** in it: every script loads them separately, from the hub on the first run (the VAE by `--vae`, a hub id or a
 folder; C-RADIO by `--radio`, a hub id or a folder, default `nvidia/C-RADIOv4-SO400M`, which runs code of its repository and needs `--trust-remote-code`, `timm` and, on
-Python 3.12, `setuptools` for the `distutils` that code imports). A machine without network needs both downloaded beforehand, and a
+Python 3.12, `setuptools` for the `distutils` that code imports). `python fetch.py train` downloads both into `data/models/` and `python fetch.py --check` looks for the
+libraries they run on (`diffusers`, `transformers`, `timm`, `torchvision`, `setuptools`, ...) in the interpreter it is run with; `requirements.txt` names them. A machine without
+network needs both downloaded beforehand, and a
 bundle moved to another machine does not bring them. The weights of the VAE and of C-RADIO are frozen and are not part of any checkpoint, so a model is tied to the exact
 VAE it was trained with: its latents (the BatchNorm statistics included) are what the trunk learned to predict.

@@ -4,6 +4,7 @@
   python train.py --config C.yaml --prepare PHOTOS --cache CACHE [--stage base|sft]         latents, features, statistics and targets of the photos
   python train.py --config C.yaml --cache CACHE --tokenizer DIR/tokenizer.json              train (stage and the rest come from the `train:` section)
   python train.py --config C.yaml --evaluate RUN/best.pt --cache CACHE --out REPORT         colour, content, identity gate, commands, routes
+  python train.py --config C.yaml --capture-donor DONOR_DIR --images PHOTOS --out donor.pt  the experts of a DSMoE donor and the tokens they got (training/imgcapture.py)
   python train.py --config C.yaml --init-donor donor.pt --tokenizer T --out init.pt         experts from a SwiGLU donor (model/donor.py)
 
 The model and the training settings come from one YAML; the `train:` section supplies the defaults of the flags and a flag wins. Stage ``base``:
@@ -49,6 +50,7 @@ def parse_args(argv=None):
     what.add_argument('--build-tokenizer', action='store_true', help='train the vocabulary and write it to --tokenizer')
     what.add_argument('--evaluate', type=Path, metavar='CKPT', help='measure a checkpoint on a split of --cache; the report goes to --out')
     what.add_argument('--init-donor', type=Path, metavar='DONOR.pt', help='write a checkpoint whose experts come from a donor (to --out)')
+    what.add_argument('--capture-donor', type=Path, metavar='DONOR_DIR', help='write the donor file of --init-donor (to --out): a DSMoE donor run over --images')
     p.add_argument('--config', type=Path, required=True)
     p.add_argument('--cache', type=Path, help='the folder written by --prepare')
     p.add_argument('--tokenizer', type=Path, help='tokenizer.json')
@@ -80,6 +82,13 @@ def parse_args(argv=None):
     ev.add_argument('--outer', type=int, help='iterations of the outer loop (default: the config)')
     ev.add_argument('--inner', type=int, help='iterations of the inner loop of every block (default: the config)')
     p.add_argument('--radio-dim', type=int, help='--init-donor: D of C-RADIO when the config says radio.dim: null')
+    cap = p.add_argument_group('--capture-donor')
+    cap.add_argument('--images', type=Path, help='the pictures the donor is run on (a folder, searched recursively)')
+    cap.add_argument('--sd-vae', type=Path, default=Path('data/models/sd-vae-ft-mse'), help='the VAE the donor was trained with (python fetch.py sd-vae)')
+    cap.add_argument('--donor-code', type=Path, default=Path('data/models/EfficientMoE'), help='the checkout of yhlleo/EfficientMoE (python fetch.py donor-code)')
+    cap.add_argument('--blocks', help='the blocks the MoE layers of the donor go to, 0-based and in order, e.g. 0,2,4,5,7 (default: spread over the depth of the model)')
+    cap.add_argument('--noise', type=int, default=8, help='noise levels per picture')
+    cap.add_argument('--per-expert', type=int, default=4000, help='the most rows kept for a routed expert (the shared one keeps four times as many)')
     section = train_section(p.parse_known_args(argv)[0].config)
     p.set_defaults(**{key: section[key] for key, _ in FLAGS}, qat_scale=section['qat_scale'], crop=section['crop'])
     args = p.parse_args(argv)
@@ -88,9 +97,9 @@ def parse_args(argv=None):
             or args.patience < 0 or args.eval_examples < 0:
         p.error('invalid training settings; require 0 <= warmup < steps and positive sizes')
     args.mode = 'prepare' if args.prepare else 'build-tokenizer' if args.build_tokenizer else 'evaluate' if args.evaluate else \
-        'init-donor' if args.init_donor else 'train'
+        'init-donor' if args.init_donor else 'capture-donor' if args.capture_donor else 'train'
     need = {'prepare': ('cache',), 'build-tokenizer': ('tokenizer',), 'evaluate': ('cache', 'out'), 'init-donor': ('tokenizer', 'out'),
-            'train': ('cache', 'tokenizer')}[args.mode]
+            'capture-donor': ('images', 'out'), 'train': ('cache', 'tokenizer')}[args.mode]
     missing = [name for name in need if getattr(args, name) is None]
     if missing:
         p.error(f'--{args.mode} needs ' + ', '.join('--' + m for m in missing))
@@ -397,11 +406,21 @@ def init_from_donor(args):
         print(f'{block}: ' + ', '.join(f'{m} {modes.count(m)}' for m in sorted(set(modes))))
 
 
+def capture_donor(args, cfg):
+    from .imgcapture import capture
+    blocks = [int(b) for b in args.blocks.split(',')] if args.blocks else None
+    donor = capture(args.capture_donor, args.donor_code, args.sd_vae, args.images, blocks, model_blocks=len(cfg.blocks), device=args.device, limit=args.limit,
+                    noise_levels=args.noise, per_expert=args.per_expert, seed=args.seed)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(donor, args.out)
+    print(f'{args.out}: {args.out.stat().st_size / 2 ** 20:.0f} MiB; continue with --init-donor {args.out}')
+
+
 def main(argv=None):
     args = parse_args(argv)
     cfg, section = load_config(args.config), settings(args)
     {'prepare': lambda: prepare_cache(args, cfg, section), 'build-tokenizer': lambda: build_tokenizer(args, cfg), 'evaluate': lambda: evaluate_checkpoint(args),
-     'init-donor': lambda: init_from_donor(args), 'train': lambda: train(args, cfg, section)}[args.mode]()
+     'init-donor': lambda: init_from_donor(args), 'capture-donor': lambda: capture_donor(args, cfg), 'train': lambda: train(args, cfg, section)}[args.mode]()
 
 
 if __name__ == '__main__':
