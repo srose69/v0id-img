@@ -671,7 +671,7 @@ def validate(c):
 # ------------------------------------------------------------------------------------------------------------------ train section
 TRAIN_DEFAULTS = {
     'stage': 'base', 'optim': 'adamw', 'steps': 10000, 'warmup': 200, 'batch_size': 1, 'grad_accum': 4, 'crop': [512, 288],
-    'lr': 3e-4, 'muon_lr': 0.02, 'weight_decay': 0.01, 'clip': 1.0, 'qat_scale': None,
+    'lr': 3e-4, 'muon_lr': 0.02, 'weight_decay': 0.01, 'clip': 1.0, 'qat_scale': None, 'qat_grad': None,
     'empty_rate': {'scene': 0.5, 'not': 0.5, 'note': 0.5},
     'loss': {'fm': 1.0, 'color': {'lab': 0.5, 'de': 0.5, 'stats': 0.25, 'sigma_cut': 0.5, 'crop_tokens': 16}, 'stat_head': 0.1, 'align': 0.1},
     'checkpoint': 'block', 'kernels': True, 'effort_mix': None, 'vbank_fit': 256, 'cache_in_ram': False, 'prefetch': 10, 'validation_fraction': 0.02, 'eval_every': 500, 'eval_examples': 64, 'patience': 8, 'log_every': 25, 'seed': 42,
@@ -710,9 +710,11 @@ def train_section(source):
         raise ValueError(f'train.optim must be one of {OPTIMS}, got {section["optim"]!r}')
     if section['checkpoint'] not in CHECKPOINTS:
         raise ValueError(f'train.checkpoint must be one of {CHECKPOINTS}, got {section["checkpoint"]!r}')
-    for key in ('kernels', 'cache_in_ram', 'trust_remote_code', 'random_crop'):
+    for key in ('kernels', 'cache_in_ram', 'trust_remote_code', 'random_crop', 'park_encoders'):
         if not isinstance(section[key], bool):
             raise ValueError(f'train.{key} must be true or false')
+    if section['qat_grad'] not in (None, 'e5m2', 'e4m3'):
+        raise ValueError(f'train.qat_grad must be null, e5m2 or e4m3, got {section["qat_grad"]!r}')
     for key in ('source_jitter', 'prompt_noise'):
         if isinstance(section[key], bool) or not isinstance(section[key], (int, float)) or not 0 <= section[key] <= 1:
             raise ValueError(f'train.{key} must be a share in [0, 1]')

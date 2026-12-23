@@ -9,9 +9,10 @@ from torch import nn
 DEFAULT_EXCLUDE = ('router', 'head', 'embedding.')
 
 
-def convert_to_qat(model, device, scale_dtype=None, act='exact', exclude=DEFAULT_EXCLUDE, include=None):
+def convert_to_qat(model, device, scale_dtype=None, act='exact', exclude=DEFAULT_EXCLUDE, include=None, grad_dtype=None):
     """include: an optional predicate on the full name of a module; only the layers it accepts are converted (v0id-img converts the experts,
-    the shared experts and the attention only)."""
+    the shared experts and the attention only). grad_dtype: None (the gradient of a NVFP4 weight is float32 until the step) or torch.float8_e5m2 /
+    torch.float8_e4m3fn (a byte per value and a scale, a quarter of the memory)."""
     from mlops.optim import QATLinear
     from model.layers import SwiMGLU
     converted = []
@@ -19,7 +20,7 @@ def convert_to_qat(model, device, scale_dtype=None, act='exact', exclude=DEFAULT
         if isinstance(module, SwiMGLU) and (include is None or include(name)):
             module.qat_weight = QATLinear(module.weight.shape[1], module.weight.shape[0],
                                           weight=module.weight.data, scale_dtype=scale_dtype,
-                                          act=act, device=device)
+                                          grad_dtype=grad_dtype, act=act, device=device)
             del module.weight
             converted.append(f'{name}.weight')
         for child_name, child in list(module.named_children()):
@@ -28,6 +29,6 @@ def convert_to_qat(model, device, scale_dtype=None, act='exact', exclude=DEFAULT
                     and not any(part in full for part in exclude) and (include is None or include(full))):
                 setattr(module, child_name, QATLinear(child.in_features, child.out_features,
                                                       weight=child.weight.data, scale_dtype=scale_dtype,
-                                                      act=act, device=device))
+                                                      grad_dtype=grad_dtype, act=act, device=device))
                 converted.append(full)
     return converted

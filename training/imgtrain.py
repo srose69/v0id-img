@@ -83,6 +83,7 @@ def parse_args(argv=None):
             p.add_argument('--' + name.replace('_', '-'), type=kind)
     p.add_argument('--crop', type=int, nargs=2, metavar=('W', 'H'), help='the training crop in pixels, multiples of 16')
     p.add_argument('--qat-scale', choices=('ue5m3', 'e4m3'))
+    p.add_argument('--qat-grad', choices=('e5m2', 'e4m3'), help='the gradients of the NVFP4 weights in FP8 (a byte per value) instead of float32 until the step; adamwqat only')
     prepare = p.add_argument_group('--prepare')
     prepare.add_argument('--per-source', type=int, default=4, help='sft: programs per photo (the identity is one of them)')
     prepare.add_argument('--captions', type=Path, help='JSON {file name: description of the scene} for the field `scene`')
@@ -105,7 +106,7 @@ def parse_args(argv=None):
     cap.add_argument('--noise', type=int, default=8, help='noise levels per picture')
     cap.add_argument('--per-expert', type=int, default=4000, help='the most rows kept for a routed expert (the shared one keeps four times as many)')
     section = train_section(p.parse_known_args(argv)[0].config)
-    p.set_defaults(**{key: section[key] for key, _ in FLAGS}, qat_scale=section['qat_scale'], crop=section['crop'], trust_remote_code=section['trust_remote_code'],
+    p.set_defaults(**{key: section[key] for key, _ in FLAGS}, qat_scale=section['qat_scale'], qat_grad=section['qat_grad'], crop=section['crop'], trust_remote_code=section['trust_remote_code'],
                    **{key: section[key] for key in ('vae', 'radio', 'cache', 'tokenizer', 'manifest', 'photos', 'presets') if section[key] is not None})
     args = p.parse_args(argv)
     args.section = section
@@ -129,7 +130,7 @@ def settings(args):
     section = dict(args.section)
     for name, _ in FLAGS:
         section[name] = getattr(args, name)
-    section['crop'], section['qat_scale'] = list(args.crop), args.qat_scale
+    section['crop'], section['qat_scale'], section['qat_grad'] = list(args.crop), args.qat_scale, args.qat_grad
     return section
 
 
@@ -380,7 +381,8 @@ def train(args, cfg, section):
         fit_visual_bank(model, train_set, section['vbank_fit'])
     if qat and not converted:
         from .qat import convert_to_qat
-        convert_to_qat(model, device, scale_dtype=section['qat_scale'], include=qat_include)
+        grad = {None: None, 'e5m2': torch.float8_e5m2, 'e4m3': torch.float8_e4m3fn}[section['qat_grad']]
+        convert_to_qat(model, device, scale_dtype=section['qat_scale'], include=qat_include, grad_dtype=grad)
     model.to(device).train()
     model.set_checkpointing(section['checkpoint'] == 'block')
     if section['kernels'] and device.type == 'cuda':

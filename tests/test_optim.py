@@ -65,7 +65,7 @@ def test_adamwqat_needs_converted_layers():
 needs_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason='NVFP4 QAT needs CUDA')
 
 
-def toy_on_the_card(qat):
+def toy_on_the_card(qat, grad_dtype=None):
     """The toy model on the card, its experts, shared experts and attention NVFP4 (QATLinear) when ``qat``, plus a fixed batch and a fixed target of the velocity."""
     from training.imgrun import qat_include
     from training.qat import convert_to_qat
@@ -73,7 +73,7 @@ def toy_on_the_card(qat):
     cuda = torch.device('cuda')
     model = toy()
     if qat:
-        convert_to_qat(model, cuda, include=qat_include)
+        convert_to_qat(model, cuda, include=qat_include, grad_dtype=grad_dtype)
     model = model.to(cuda).train()
     batch = {k: v.to(cuda) for k, v in make_batch(model.cfg).items()}
     torch.manual_seed(1)
@@ -116,6 +116,20 @@ def test_adamwqat_fits_a_batch_about_as_fast_as_adamw_in_float32(lr):
     _, losses = fit(qat_model, batch, target, 'adamwqat', lr, 20)
     assert losses[0] > 0.1 and reference[-1] < 0.02                                             # there is something to learn, and AdamW learns it
     assert losses[-1] < 0.02 and losses[-1] < 3 * reference[-1] + 0.005, (losses[-1], reference[-1])      # 4-bit weights with no master copy learn it too
+
+
+@needs_cuda
+@pytest.mark.parametrize('grad', [torch.float8_e5m2, torch.float8_e4m3fn])
+def test_adamwqat_learns_with_the_gradients_of_the_nvfp4_weights_in_fp8(grad):
+    """A byte per value and a scale instead of float32 until the step (train.qat_grad): the weights hold no float32 gradient, and the fit is about as fast."""
+    float_model, batch, target = toy_on_the_card(qat=False)
+    _, reference = fit(float_model, batch, target, 'adamw', 3e-3, 20)
+    model, batch, target = toy_on_the_card(qat=True, grad_dtype=grad)
+    _, losses = fit(model, batch, target, 'adamwqat', 3e-3, 20)
+    assert losses[-1] < 0.02 and losses[-1] < 3 * reference[-1] + 0.01, (losses[-1], reference[-1])
+    from mlops.optim import QATLinear
+    layers = [m for m in model.modules() if isinstance(m, QATLinear)]
+    assert layers and all(m.grad_dtype == grad for m in layers)
 
 
 @needs_cuda
