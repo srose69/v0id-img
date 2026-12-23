@@ -216,6 +216,40 @@ def test_train_section_checks_its_keys():
     assert train_section(raw())['loss']['color']['crop_tokens'] == 16                   # missing keys take their defaults
 
 
+def test_train_section_names_the_models_the_cache_and_the_run(tmp_path):
+    from training import imgtrain
+    paths = {'vae': 'data/models/FLUX.2-klein-4B', 'radio': 'data/models/C-RADIOv4-SO400M', 'trust_remote_code': True, 'cache': 'runs/c/cache', 'tokenizer': 'runs/c/tok.json',
+             'out': 'runs/c/run'}
+    assert all(train_section(raw())[key] in (None, False) for key in paths)                  # nothing is named unless the YAML says so
+    for key, value in (('vae', 3), ('radio', ''), ('out', ['a']), ('trust_remote_code', 'yes')):
+        data = raw()
+        data['train'][key] = value
+        with pytest.raises(ValueError, match=f'train.{key}'):
+            train_section(data)
+    data = raw()
+    data['train'].update(paths)
+    config = tmp_path / 'named.yaml'
+    config.write_text(yaml.safe_dump(data))
+    args = imgtrain.parse_args(['--config', str(config)])
+    assert (str(args.vae), str(args.radio), args.trust_remote_code, str(args.cache), str(args.tokenizer), str(args.out)) == \
+        (paths['vae'], paths['radio'], True, paths['cache'], paths['tokenizer'], paths['out'])
+    args = imgtrain.parse_args(['--config', str(config), '--vae', 'other', '--cache', 'elsewhere', '--out', 'here', '--no-trust-remote-code'])           # a flag wins
+    assert (str(args.vae), str(args.cache), str(args.out), args.trust_remote_code, str(args.radio)) == ('other', 'elsewhere', 'here', False, paths['radio'])
+    args = imgtrain.parse_args(['--config', str(config), '--prepare', 'photos'])                                              # the cache of --prepare is the named one
+    assert str(args.cache) == paths['cache'] and args.out is None                                                              # `out` names the run folder of training only
+    with pytest.raises(SystemExit):
+        imgtrain.parse_args(['--config', str(config), '--evaluate', 'x.pt'])                                                   # --evaluate needs its own --out for the report
+
+
+def test_a_path_to_a_model_that_is_not_there_says_how_to_get_it_and_a_hub_id_is_left_alone(tmp_path):
+    from training.imgcodec import check_source
+    for source, item in (('data/models/nope', 'vae'), (str(tmp_path / 'missing'), 'radio'), ('vae', 'vae')):
+        with pytest.raises(FileNotFoundError, match=f'fetch.py {item}'):
+            check_source(source, item)
+    assert check_source(None, 'vae') is None and check_source('nvidia/C-RADIOv4-SO400M', 'radio') == 'nvidia/C-RADIOv4-SO400M'
+    assert check_source(str(tmp_path), 'vae') == str(tmp_path)
+
+
 def test_the_efforts_are_presets_of_the_loops():
     cfg = load_config(ROOT / 'configs/v0id-img-test.yaml')
     levels = {name: (level.outer, level.inner) for name, level in cfg.effort_levels.items()}

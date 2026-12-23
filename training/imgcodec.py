@@ -6,6 +6,7 @@ Tokens are [B, h w, C p^2] (C latent channels, patch p): patchify and the packin
 """
 import math
 from pathlib import Path
+import re
 
 import torch
 from torch import nn
@@ -119,12 +120,19 @@ class ToyCodec(Codec):
         return torch.tanh(F.conv_transpose2d(latent, self.dec, stride=self.stride))
 
 
+def check_source(source, item):
+    """A hub id is ``owner/name``; anything else is a path, which has to exist: say how to get it instead of leaving it to the library to fail."""
+    if source is not None and not re.fullmatch(r'[\w.-]+/[\w.-]+', str(source)) and not Path(source).exists():
+        raise FileNotFoundError(f'{source} does not exist: python fetch.py {item} downloads it into data/models/')
+    return source
+
+
 def make_codec(cfg, source=None, device='cpu', tiling=False):
     """The codec named by ``cfg.vae.name``: ``flux2`` (source: hub id or folder) or ``toy``."""
     if cfg.vae.name == 'toy':
         return ToyCodec(cfg.vae.latent_channels, cfg.vae.patch, cfg.vae.stride).to(device)
     if cfg.vae.name == 'flux2':
-        source = source or DEFAULT_VAE
+        source = check_source(source, 'vae') or DEFAULT_VAE
         folder = Path(source)
         return Flux2Codec(source, subfolder=None if (folder / 'config.json').exists() else 'vae', device=device, tiling=tiling)
     raise ValueError(f'unknown vae {cfg.vae.name!r}: flux2 or toy')
@@ -151,7 +159,7 @@ def make_radio(cfg, trust_remote_code=False, device='cpu', source=None):
         return None
     if cfg.radio.name == 'toy':
         return ToyRadio(cfg.radio.dim).to(device)
-    return RadioFeatures(source=source or DEFAULT_RADIO, device=device, trust_remote_code=trust_remote_code)
+    return RadioFeatures(source=check_source(source, 'radio') or DEFAULT_RADIO, device=device, trust_remote_code=trust_remote_code)
 
 
 class RadioFeatures(nn.Module):

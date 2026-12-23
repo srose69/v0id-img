@@ -675,7 +675,9 @@ TRAIN_DEFAULTS = {
     'loss': {'fm': 1.0, 'color': {'lab': 0.5, 'de': 0.5, 'stats': 0.25, 'sigma_cut': 0.5, 'crop_tokens': 16}, 'stat_head': 0.1, 'align': 0.1},
     'checkpoint': 'block', 'kernels': True, 'effort_mix': None, 'vbank_fit': 256, 'cache_in_ram': False, 'prefetch': 10, 'validation_fraction': 0.02, 'eval_every': 500, 'eval_examples': 64, 'patience': 8, 'log_every': 25, 'seed': 42,
     'threads': 2,
+    'vae': None, 'radio': None, 'trust_remote_code': False, 'cache': None, 'tokenizer': None, 'out': None,
 }
+PATH_KEYS = ('vae', 'radio', 'cache', 'tokenizer', 'out')
 
 
 def _merge(defaults, given, where):
@@ -706,9 +708,12 @@ def train_section(source):
         raise ValueError(f'train.optim must be one of {OPTIMS}, got {section["optim"]!r}')
     if section['checkpoint'] not in CHECKPOINTS:
         raise ValueError(f'train.checkpoint must be one of {CHECKPOINTS}, got {section["checkpoint"]!r}')
-    for key in ('kernels', 'cache_in_ram'):
+    for key in ('kernels', 'cache_in_ram', 'trust_remote_code'):
         if not isinstance(section[key], bool):
             raise ValueError(f'train.{key} must be true or false')
+    for key in PATH_KEYS:
+        if section[key] is not None and not (isinstance(section[key], str) and section[key].strip()):
+            raise ValueError(f'train.{key} must be a path (or a hub id for vae and radio) as a string, or null')
     mix = section['effort_mix']
     if mix is not None and (not isinstance(mix, dict) or not mix or any(not isinstance(v, (int, float)) or isinstance(v, bool) or v < 0 for v in mix.values())
                             or sum(mix.values()) <= 0):

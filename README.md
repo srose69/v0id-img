@@ -147,13 +147,15 @@ instead, `--fp4-act int8` trades a little noise for speed). The 2.5B-A250M confi
 
 ```bash
 pip install -r requirements.txt && python fetch.py train
-C=configs/v0id-img-125m-a35m.yaml
-VAE="--vae data/models/FLUX.2-klein-4B --radio data/models/C-RADIOv4-SO400M --trust-remote-code"
+C=configs/v0id-img-125m-a35m.yaml            # its train: section names the VAE and C-RADIO folders of fetch.py; set trust_remote_code: true there after reading C-RADIO's code
 python train.py --config $C --build-tokenizer --tokenizer runs/tok/tokenizer.json
-python train.py --config $C --prepare photos/ --cache runs/cache --stage sft $VAE
+python train.py --config $C --prepare photos/ --cache runs/cache --stage sft --trust-remote-code
 python train.py --config $C --cache runs/cache --tokenizer runs/tok/tokenizer.json --out runs/img
-python train.py --config $C --evaluate runs/img/best.pt --cache runs/cache --out runs/report $VAE
+python train.py --config $C --evaluate runs/img/best.pt --cache runs/cache --out runs/report --trust-remote-code
 ```
+
+The paths of the models, of the cache, of the tokenizer and of the run folder can be written in the `train:` section of your YAML (`vae`, `radio`, `trust_remote_code`, `cache`, `tokenizer`,
+`out`) and then dropped from the commands; a flag wins. The editing scripts (`edit_img.py`, `chat.py`, `serve.py`) read no YAML: they take `--vae` and `--radio`.
 
 The experts can start from a donor, a mixture of experts of SwiGLU experts (DSMoE), instead of from noise. `fetch.py` downloads the donor, the VAE it was trained with and its code;
 `--capture-donor` runs the donor over your photos and writes the experts and the tokens each of them received; `--init-donor` turns that into the starting checkpoint

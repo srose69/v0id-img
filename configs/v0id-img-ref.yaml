@@ -46,3 +46,6 @@ train:
   eval_every: 500
   log_every: 25
   seed: 42
+  vae: data/models/FLUX.2-klein-4B                     # a folder (python fetch.py train) or a hub id; null: the hub id of the default. Also: radio, cache, tokenizer, out (the run folder)
+  radio: data/models/C-RADIOv4-SO400M
+  trust_remote_code: false                             # C-RADIO runs the code of its repository: set true in your copy after reading it (or pass --trust-remote-code)

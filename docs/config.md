@@ -170,6 +170,10 @@ section used is stored next to the checkpoint). An unknown key is an error, also
 | `kernels` | true | on CUDA the blocks run the training kernels (`primitives/cuda/train/`, `model/fused.py`): the same numbers, about twice as fast, less activation memory. Needs nvcc and sizes the kernels take (below); `false`: PyTorch |
 | `validation_fraction`, `eval_every`, `eval_examples`, `patience`, `log_every` | 0.02, 500, 64, 8, 25 | `eval_examples`: validation examples per evaluation (0 = all); `patience`: evaluations without an improvement of the flow loss before the run stops (0 = never) |
 | `seed`, `threads` | 42, 2 | |
+| `vae`, `radio` | null | where the two frozen networks are: a folder (`python fetch.py train` makes `data/models/FLUX.2-klein-4B` and `data/models/C-RADIOv4-SO400M`) or a hub id; null takes the hub id of the default. A path that is not there says which `fetch.py` item to run. `--vae` and `--radio` win |
+| `trust_remote_code` | false | C-RADIO runs the code of its repository: `true` says you read it (`--trust-remote-code` and `--no-trust-remote-code` win). The shipped configs leave it `false` |
+| `cache`, `tokenizer` | null | the folder of `--prepare` and the file of `--build-tokenizer`, so that the modes need no flag for them |
+| `out` | null | the run folder of training (in the other modes `--out` is a report or a file and has no default); null: `runs/img-STAGE-NAME-TIME`. Paths are relative to the folder `train.py` is run in |
 
 ## Constraints that matter
 

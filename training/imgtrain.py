@@ -59,7 +59,7 @@ def parse_args(argv=None):
     p.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     p.add_argument('--vae', help='a hub id or a folder of the FLUX.2 VAE (ignored by the toy codec)')
     p.add_argument('--radio', help='a hub id or a folder of C-RADIO (default nvidia/C-RADIOv4-SO400M; ignored by the toy extractor)')
-    p.add_argument('--trust-remote-code', action='store_true', help='C-RADIO runs the code of its repository: allow it')
+    p.add_argument('--trust-remote-code', action=argparse.BooleanOptionalAction, help='C-RADIO runs the code of its repository: allow it')
     p.add_argument('--log-json', action='store_true')
     for name, kind in FLAGS:
         if kind is bool:
@@ -90,9 +90,12 @@ def parse_args(argv=None):
     cap.add_argument('--noise', type=int, default=8, help='noise levels per picture')
     cap.add_argument('--per-expert', type=int, default=4000, help='the most rows kept for a routed expert (the shared one keeps four times as many)')
     section = train_section(p.parse_known_args(argv)[0].config)
-    p.set_defaults(**{key: section[key] for key, _ in FLAGS}, qat_scale=section['qat_scale'], crop=section['crop'])
+    p.set_defaults(**{key: section[key] for key, _ in FLAGS}, qat_scale=section['qat_scale'], crop=section['crop'], trust_remote_code=section['trust_remote_code'],
+                   **{key: section[key] for key in ('vae', 'radio', 'cache', 'tokenizer') if section[key] is not None})
     args = p.parse_args(argv)
     args.section = section
+    if args.out is None and not (args.prepare or args.build_tokenizer or args.evaluate or args.init_donor or args.capture_donor):
+        args.out = Path(section['out']) if section['out'] is not None else None            # the run folder; in the other modes --out is a file or a report, which a section does not name
     if min(args.steps, args.batch_size, args.grad_accum, args.eval_every, args.log_every, args.threads) < 1 or not 0 <= args.warmup < args.steps \
             or args.patience < 0 or args.eval_examples < 0:
         p.error('invalid training settings; require 0 <= warmup < steps and positive sizes')
