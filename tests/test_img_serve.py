@@ -117,7 +117,7 @@ def test_an_nvfp4_checkpoint_is_packed_as_nvfp4_and_loads_without_a_gpu(run, tmp
     reference = EditSession.open(out / 'last.pt', 'cuda')
     from_bundle = EditSession.open(qat, 'cpu', kernels=False)
     assert np.abs(edit_with(from_bundle) - edit_with(reference)).mean() < 0.03
-    np.testing.assert_allclose(edit_with(from_bundle), edit_with(EditSession.open(dense, 'cpu', kernels=False)), atol=1e-4)      # both decode the same codes
+    np.testing.assert_allclose(edit_with(from_bundle), edit_with(EditSession.open(dense, 'cpu', kernels=False)), atol=3e-4)      # both decode the same codes (the sums run in another order: a few pixels of a picture of 9216 values differ by 1e-4)
 
 
 # ---------------------------------------------------------------------------------------------------------- the session

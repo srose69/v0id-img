@@ -47,7 +47,7 @@ P.S: I❤️⭐️
 - The state is the grid of latent tokens of FLUX.2 (16 × 16 pixels each); the source enters by position, as its latent plus its C-RADIO features.
 - Blocks of attention (every third; a sink key, a sigmoid gate, a prefix that never sees the noisy tokens), a depthwise 3 × 3 convolution, a shared expert, the inner loop
   and a second convolution.
-- adaLN modulation from the time and the iteration number, with a gate on every sublayer; weak noise, not zeros, at the start.
+- adaLN modulation from the time and the iteration number, with a gate on every sublayer that starts open (`init.gate_std`); the matrices of the exits start as weak noise, not zeros.
 - Flow matching, the sampler and the schedule of FLUX.2.
 
 **Experts and memory**

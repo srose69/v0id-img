@@ -187,6 +187,7 @@ class VbankConfig:
 @dataclass
 class InitConfig:
     weak_std: float = 0.02
+    gate_std: float = 0.1            # the gates of the sublayers start at N(0, gate_std^2): open enough for a block to write from the first step
 
 
 @dataclass
@@ -546,8 +547,8 @@ def validate(c):
     if c.dim % t.heads or (c.dim // t.heads) % 2:
         raise ValueError('text_layers: dim / heads must be an even integer')
     _positive(c.modulator.bottleneck, 'modulator.bottleneck')
-    if c.init.weak_std <= 0:
-        raise ValueError('init.weak_std must be positive')
+    if c.init.weak_std <= 0 or c.init.gate_std <= 0:
+        raise ValueError('init.weak_std and init.gate_std must be positive')
     if c.residual.type not in RESIDUALS:
         raise ValueError(f'residual.type must be one of {RESIDUALS}, got {c.residual.type!r}')
     if c.residual.type in STREAMED:

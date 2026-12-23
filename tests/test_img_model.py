@@ -72,7 +72,7 @@ def test_iterations_beyond_the_trained_ones_run(cfg):
 def test_weak_noise_instead_of_zeros(cfg):
     model = build_model(cfg)
     gates = torch.cat([b.delta[:, 2].flatten() for b in model.blocks])
-    assert gates.abs().max() > 0 and 0.005 < gates.std() < 0.05
+    assert gates.abs().max() > 0 and abs(float(gates.std()) - cfg.init.gate_std) < 0.3 * cfg.init.gate_std        # the gates start open, at init.gate_std
     assert 0 < model.proj_out.weight.std() < 0.02 / 8 and model.proj_out.bias.abs().max() == 0
     for block in model.blocks:
         assert block.delta[:, :2].abs().max() == 0                                         # shifts and scales are plain zero offsets

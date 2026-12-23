@@ -137,6 +137,7 @@ iteration indices:
 temb       = MLP( sinusoid_256(1000 σ) )
 temb_ro    = temb + e_out[ro]                       outer iteration ro
 temb_ro,r  = temb_ro + e_in[r]                      inner iteration r;  beyond the trained number the last embedding is used
+e_out, e_in                                           learned, start as the sinusoidal features of the numbers 1, 2, ... at unit rms (periods 100 and 10000), so that the number of the round and of the iteration is as visible as σ
 ```
 
 **Modulation.** One modulator for all blocks with a low-rank bottleneck makes, for the outer iteration, the sets of the block `l`:
@@ -147,9 +148,10 @@ m_{ro,l} = Linear_{128→21d}( Linear_{d→128}( SiLU(temb_ro) ) ) + δ_l       
 mod_x(y) = RMSNorm(y) ⊙ (1 + scale_x) + shift_x          (the input of a sublayer);        y ← y + gate_x ⊙ branch
 ```
 
-All gates start as weak noise `N(0, 0.02²)`, not zeros, and so do the matrices of the exits (`proj_out`, the SSM's `W_B, W_C`, the value matrix of VGRAM, the output norm of the PLE read):
-at zero, the product of two zero factors (the gate and the output of the branch) has zero gradient in both, so nothing would learn; with noise 50 times weaker than the usual
-`1/√fan_in` the block is near the identity and the gradient reaches the body at the first step. What stays at zero are the balancing biases (counters, not weights) and the sink key.
+The gates of the sublayers start as noise `N(0, 0.1²)` (`init.gate_std`), and the matrices of the exits (`proj_out`, the SSM's `W_B, W_C`, the value matrix of VGRAM, the output norm of the PLE read) as weak noise
+`N(0, 0.02²)` (`init.weak_std`), not zeros: at zero, the product of two zero factors (the gate and the output of the branch) has zero gradient in both, so nothing would learn. With the weak noise, 50 times weaker than
+the usual `1/√fan_in`, the exits are near zero and the gradient reaches the body at the first step; the gates are open far enough for a block to write from the first step, so what a block chooses and what the time says
+reaches the loss early. What stays at zero are the balancing biases (counters, not weights) and the sink key.
 
 **A block** on the outer iteration `ro`:
 

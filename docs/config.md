@@ -28,7 +28,7 @@ mathematics of the kernels in [math.md](math.md).
 | `deep_supervision` | true | a head and a flow loss after every outer iteration in training |
 | `bank` | null | the n-gram bank of the text, see below; `null` switches memory off |
 | `vbank` | null | the visual bank, see below; `null` switches it off |
-| `init` | `{weak_std: 0.02}` | the scale of the weak noise that replaces zeros |
+| `init` | `{weak_std: 0.02, gate_std: 0.1}` | `weak_std`: the scale of the weak noise that replaces zeros (the exits); `gate_std`: where the gates of the sublayers start |
 | `blocks` | required | a non-empty list, see below |
 | `flow` | `{steps: 28, sigma: {dist: logit_normal, mean: 0.0, std: 1.0}}` | sampler steps; the distribution of sigma in training |
 

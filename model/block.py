@@ -60,7 +60,7 @@ class ImgBlock(nn.Module):
         self.ssm = IterSSM(dim, block.ssm, weak) if block.ssm is not None else None
         self.delta = nn.Parameter(torch.zeros(n_sets(max_loops), 3, dim))            # delta_l
         with torch.no_grad():
-            self.delta[:, 2].normal_(0.0, weak)                                      # gates: weak noise; shifts and scales: zero
+            self.delta[:, 2].normal_(0.0, cfg.init.gate_std)                         # gates: noise of init.gate_std; shifts and scales: zero
         used = {DW, LOOP0 + max_loops} | ({ATT} if block.attn is not None else set()) | ({SH} if block.shared is not None else set()) \
             | set(range(LOOP0, LOOP0 + max_loops))                                  # every iteration of the loop: an effort may ask a block for more than it was trained with
         self.residual_type = cfg.block_residual(index)

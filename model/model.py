@@ -59,6 +59,16 @@ class Output:
     signature: Optional[Any] = None  # mean softmax of the normalised router logits per (block, iteration), concatenated [B, sum R_in * E], averaged over the outer iterations
 
 
+def index_features(count, dim, period):
+    """[count, dim]: the sinusoidal features of the numbers 1..count with what the rows have in common taken out (the slow frequencies are alike for neighbouring numbers, and a
+    row that differs from the others by a hundredth is not a number), every row at unit rms: the time embedding is at about that scale, so the number of a round or of an
+    iteration is as visible as the noise level. Two periods keep the round and the iteration apart: round 2 of iteration 1 is not round 1 of iteration 2."""
+    features = sinusoid(torch.arange(1, count + 1, dtype=torch.float32), dim, period)
+    if count > 1:
+        features = features - features.mean(0, keepdim=True)
+    return features / features.pow(2).mean(-1, keepdim=True).sqrt().clamp_min(1e-6)
+
+
 class _Pass:
     """What the blocks of one outer iteration share: the modulation, the time embeddings, RoPE, the prefix K/V and the memory of the bank."""
     def __init__(self, model, temb_ro, grid, prefix, slots, inner, collect, device, memory, kernels=None, ple=None, vprep=None):
@@ -146,8 +156,8 @@ class V0IDImg(nn.Module):
             self.radio_in = None
         # time and iterations
         self.time_in, self.time_out = nn.Linear(256, d), nn.Linear(d, d)
-        self.e_out = nn.Parameter(torch.randn(cfg.loops.train, d) * 0.02)
-        self.e_in = nn.Parameter(torch.randn(self.max_loops, d) * 0.02)
+        self.e_out = nn.Parameter(index_features(cfg.loops.train, d, 100.0))                 # the round of the outer loop and the iteration of the inner one: features of their
+        self.e_in = nn.Parameter(index_features(self.max_loops, d, 10000.0))                 # numbers at the scale of the time itself, learned from there
         self.modulator = Modulator(d, cfg.modulator.bottleneck, n_sets(self.max_loops), cfg.init.weak_std)
         self.bank = NgramBank(cfg.bank) if cfg.bank is not None else None
         self.vbank = VisualBank(cfg.vbank, channels) if cfg.vbank is not None else None
