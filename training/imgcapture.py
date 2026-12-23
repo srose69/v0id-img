@@ -135,7 +135,7 @@ def capture(donor_dir, code_dir, sd_vae, images, blocks=None, model_blocks=None,
     noise = torch.Generator(device=device).manual_seed(seed)
     try:
         for n, path in enumerate(paths):
-            x = torch.from_numpy(cover_crop(Image.open(path).convert('RGB'), SIZE, SIZE)).permute(2, 0, 1)[None].float().to(device) * 2 - 1
+            x = torch.from_numpy(cover_crop(Image.open(path), SIZE, SIZE)).permute(2, 0, 1)[None].float().to(device) * 2 - 1
             z1 = vae.encode(x).latent_dist.sample().mul(LATENT_SCALE)
             for t in times:
                 zt = t * z1 + (1 - t) * torch.randn(z1.shape, device=device, generator=noise)

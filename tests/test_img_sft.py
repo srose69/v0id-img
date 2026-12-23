@@ -93,6 +93,32 @@ def test_avif_pictures_are_photos_and_a_photo_under_the_minimum_side_is_left_out
     assert S.read_manifest(tmp_path / 'all.jsonl')[0]['sources'] == 5
 
 
+def test_a_transparent_picture_is_put_on_white_not_shown_as_what_its_transparent_pixels_hold(tmp_path):
+    import warnings
+    pixels = np.zeros((40, 60, 4), np.uint8)                                                                           # black, with the left half transparent and the right opaque red
+    pixels[:, 30:] = (200, 20, 20, 255)
+    rgba = Image.fromarray(pixels, 'RGBA')
+    flat = np.asarray(ID.flatten(rgba))
+    assert tuple(flat[5, 5]) == (255, 255, 255) and tuple(flat[5, 50]) == (200, 20, 20)                               # white where it was transparent
+    assert tuple(np.asarray(rgba.convert('RGB'))[5, 5]) == (0, 0, 0)                                                   # what convert('RGB') showed: black
+    translucent = Image.fromarray(np.dstack([np.zeros((8, 8, 3), np.uint8), np.full((8, 8), 128, np.uint8)]), 'RGBA')
+    assert 120 <= int(np.asarray(ID.flatten(translucent))[0, 0, 0]) <= 135                                            # half transparent black on white: mid grey
+    palette = Image.new('P', (8, 8), 0)
+    palette.putpalette([0, 0, 0, 255, 0, 0] + [0] * 250 * 3)
+    palette.info['transparency'] = 0                                                                                   # the palette entry 0 is transparent
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')                                                                                 # no "Palette images with Transparency" warning
+        assert tuple(np.asarray(ID.flatten(palette))[0, 0]) == (255, 255, 255)
+    for mode, image in (('RGB', Image.new('RGB', (8, 8), (10, 20, 30))), ('L', Image.new('L', (8, 8), 77))):
+        assert ID.flatten(image).mode == 'RGB'
+    crop = ID.cover_crop(rgba, 32, 32)
+    assert crop.shape == (32, 32, 3) and crop.max() <= 1.0 and crop[:, :8].min() > 0.9                                 # the transparent side of the crop is white
+    from training.imgsession import read_image
+    path = tmp_path / 'logo.png'
+    rgba.save(path)
+    assert tuple(np.asarray(read_image(path))[5, 5]) == (255, 255, 255)                                               # the same for the picture that a user gives to edit_img.py
+
+
 def test_the_same_photos_and_seed_give_the_same_manifest_whatever_the_names_and_the_order(tmp_path):
     names = [f'q{i:02d}.png' for i in range(14)][::-1]
     a = make_photos(tmp_path / 'a')

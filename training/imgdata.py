@@ -30,12 +30,22 @@ def split_of(path, validation_fraction):
     return 'val' if zlib.crc32(Path(path).stem.encode()) % 10000 < validation_fraction * 10000 else 'train'
 
 
+def flatten(image):
+    """PIL image -> RGB. A picture with transparency (an alpha channel, or a palette with transparent entries) is put on white, as a viewer shows it: ``convert('RGB')`` alone
+    drops the alpha and shows what the transparent pixels happen to hold, mostly black."""
+    from PIL import Image
+    if image.mode in ('RGBA', 'LA', 'PA') or (image.mode == 'P' and 'transparency' in image.info):
+        rgba = image.convert('RGBA')
+        return Image.alpha_composite(Image.new('RGBA', rgba.size, (255, 255, 255, 255)), rgba).convert('RGB')
+    return image.convert('RGB')
+
+
 def cover_crop(image, width, height):
-    """PIL image -> float [height, width, 3]: scaled so that it covers the crop, then cut at the centre."""
+    """PIL image -> float [height, width, 3]: scaled so that it covers the crop, then cut at the centre (a transparent picture is put on white first)."""
     from PIL import Image
     scale = max(width / image.width, height / image.height)
     size = (max(width, round(image.width * scale)), max(height, round(image.height * scale)))
-    image = image.convert('RGB').resize(size, Image.LANCZOS)
+    image = flatten(image).resize(size, Image.LANCZOS)
     left, top = (size[0] - width) // 2, (size[1] - height) // 2
     return np.asarray(image.crop((left, top, left + width, top + height))).astype(np.float64) / 255.0
 

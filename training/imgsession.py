@@ -9,16 +9,17 @@ from PIL import Image, ImageOps
 
 from . import imgprompt as P
 from .imgcodec import make_codec, make_radio
+from .imgdata import flatten
 from .imgrun import edit, load_checkpoint, model_sources
 
 FIELDS = ('scene', 'edit', 'not', 'note')
 
 
 def read_image(source):
-    """A path, bytes or a file object -> a PIL RGB picture, turned the way its EXIF says."""
+    """A path, bytes or a file object -> a PIL RGB picture, turned the way its EXIF says (a transparent one is put on white)."""
     if isinstance(source, (bytes, bytearray)):
         source = io.BytesIO(source)
-    return ImageOps.exif_transpose(Image.open(source)).convert('RGB')
+    return flatten(ImageOps.exif_transpose(Image.open(source)))
 
 
 class EditSession:
