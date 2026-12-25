@@ -210,7 +210,7 @@ result; each has a coefficient, and 0 switches it off and costs nothing.
 backward through it and the score (36 ms and 106 MB for 2 pictures at 256 x 256). Anchors nearer than `2 tolerance` pixels to the border of the window have no position term (a smaller `tolerance` or a larger `crop_tokens` leaves more of the window to it).
 
 In the log `fm` (and so the validation and `best.pt`) stays the plain flow loss, so runs with and without anchors are compared on one number. `anchor` is what the weight adds to it; `anchor_color`, `anchor_pos` and
-`anchor_level` are the terms of the window as they are, before their coefficients. The shipped configs run with `weight`, `color` and `position` at 1.0 (`--anchor-weight 0 --anchor-color 0 --anchor-position 0` for a run without them). The weight raises the loss and the norm of its gradient; the optimizers here are Adam kinds, which divide by it, so the size of the step stays and only
+`anchor_level` are the terms of the window as they are, before their coefficients (`anchor_pos` is how far the detail near an anchor is from where the target has it, `anchor_level` how much weaker or stronger it is than in the target; in the log they are `pos` and `level`, every one the lower the better). The shipped configs run with `weight`, `color` and `position` at 1.0 (`--anchor-weight 0 --anchor-color 0 --anchor-position 0` for a run without them). The weight raises the loss and the norm of its gradient; the optimizers here are Adam kinds, which divide by it, so the size of the step stays and only
 its direction changes (the weighted tokens have more of it).
 
 ## Constraints that matter

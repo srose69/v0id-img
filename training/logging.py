@@ -40,11 +40,10 @@ def cell(label, number, direction=-1, shown=None):
 
 
 def loss_rows(terms, total=None):
-    """The terms of a loss -> [('loss', cells), ('anchors', cells)]; a cell is (name, number, direction, shown) or None for a column that is empty. The level of the anchors is a measure and
-    not a loss, so it has no direction."""
+    """The terms of a loss -> [('loss', cells), ('anchors', cells)]; a cell is (name, number, direction, shown) or None for a column that is empty. Every term is a loss, lower is better."""
     loss = [cell('total', total) if total is not None else None] + [cell(k, terms[k]) if k in terms else None for k in TERMS]
     loss += [cell(k, terms[k]) for k in sorted(terms) if k not in TERMS and not k.startswith('anchor')]
-    anchors = [None] + [cell(NAMES[k], terms[k], 0 if k == 'anchor_level' else -1) if k in terms else None for k in ANCHORS]
+    anchors = [None] + [cell(NAMES[k], terms[k]) if k in terms else None for k in ANCHORS]
     anchors += [cell(k.removeprefix('anchor_'), terms[k]) for k in sorted(terms) if k.startswith('anchor') and k not in ANCHORS]
     rows = [('loss', loss), ('anchors', anchors)]
     return [(name, cells) for name, cells in rows if any(cells)]
@@ -103,8 +102,9 @@ class RunLogger:
         self.previous = {}                             # the last number of every column, what the colour of the next one is judged by
 
     def __call__(self, event, **v):
-        line = self.render(event, v)
-        shown = self.render(event, v, color=True) if self.color and not self.json_lines else line
+        blank = '' if event == 'start' else '\n'                  # a blank line between two blocks, and between the header and the first
+        line = blank + self.render(event, v)
+        shown = blank + self.render(event, v, color=True) if self.color and not self.json_lines else line
         with (self.output / 'history.jsonl').open('a', encoding='utf-8') as f:
             f.write(json.dumps({'event': event, **v}, ensure_ascii=False, allow_nan=False) + '\n')
         with (self.output / 'train.log').open('a', encoding='utf-8') as f:

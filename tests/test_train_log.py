@@ -58,7 +58,7 @@ def test_the_terms_come_in_one_order_and_an_arrow_says_which_way_is_better(tmp_p
     loss, anchors, schedule, speed = log.render('train', TRAIN).splitlines()[1:]
     assert [w for w in re.findall(r'[a-z]+', loss) if w != 'loss'] == ['total', 'fm', 'color', 'stat', 'align']
     assert re.findall(r'[a-z]+', anchors)[1:] == ['flow', 'color', 'pos', 'level']
-    assert loss.count('↓') == 5 and anchors.count('↓') == 3 and 'level' in anchors and anchors.strip().endswith('0.8000')        # the loss is better lower, the level of the anchors is a measure
+    assert loss.count('↓') == 5 and anchors.count('↓') == 4 and anchors.strip().endswith('0.8000↓')                              # every term of the loss and of the anchors is better lower
     assert '↑' in speed and speed.count('↓') == 1 and '↑' not in loss and '↓' not in schedule and '↑' not in schedule              # the speed higher, the memory lower, the learning rate neither
     assert '↓' in log.render('start', start()) and '↑' in log.render('start', start())                                            # the header says what the arrows are
 
@@ -75,6 +75,18 @@ def test_the_colour_is_only_for_a_terminal_and_says_better_or_worse(tmp_path):
     fm, stat, speed = (re.search(rf'\033\[(\d+)m\s*{value}', text) for value in ('1.7000', '0.2000', '0.30'))
     assert fm[1] == '32' and stat[1] == '31' and speed[1] == '32'                                                                 # lower fm is better, a higher stat is worse, a higher speed is better
     assert not re.search(r'\033\[3[12]m\s*4\.00e-04', text)                                                                       # the learning rate is no judgement: it has no colour
+
+
+def test_the_blocks_of_the_log_are_apart_by_a_blank_line(tmp_path, capsys):
+    log = RunLogger(tmp_path)
+    log('start', **start())
+    log('train', **TRAIN)
+    log('validation', step=3, validation=TERMS, best_loss=1.7, best_step=3, improved=True, stale=0, seconds=235)
+    log('train', **dict(TRAIN, step=4, seconds=300))
+    for text in ((tmp_path / 'train.log').read_text(), capsys.readouterr().out):
+        blocks = text.rstrip('\n').split('\n\n')
+        assert len(blocks) == 4 and [b.splitlines()[0].split()[0] if b.startswith('[') else 'header' for b in blocks] == ['header', '[00:03:55]', '[00:03:55]', '[00:05:00]']
+        assert all('\n\n' not in block for block in blocks) and not text.startswith('\n')
 
 
 def test_the_data_of_a_run_is_a_line_a_part(tmp_path):
