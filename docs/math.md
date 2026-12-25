@@ -1,18 +1,16 @@
 # The mathematics of v0id-img
 
-The model from end to end, with its formulas: the inputs and their encoders, the prefix, one evaluation of the trunk, the heads and the sampler that ends in the finished picture (§1); then what is
-new in it: the looped trunk and its time-conditioned experts (the time turns the input of the router, ToPE, §16), the state that runs through the iterations, the two n-gram memories (the text bank and **VGRAM**, the visual one), the families of residual
-connections, the per-layer embeddings and the objective (part I, §2–§10). Part II is the numerics of the implementation that are not obvious from the code: NVFP4 weights, the split of the memory
-product, the grouped GEMM, the pieces of the tokens. The config keys are in [config.md](config.md), the usage in [guide.md](guide.md).
+The model from end to end, with its formulas: the inputs and their encoders, the prefix, one evaluation of the trunk, the heads and the sampler that ends in the finished picture (§1). Then the parts that are particular to it:
+the looped trunk (§2), the time-conditioned experts (§3), the state that runs through the iterations (§4), the two n-gram memories, the text bank (§5) and **VGRAM**, the visual one (§6), the families of residual connections (§7),
+the per-layer embeddings (§8), the objective (§9), ToPE, the time that turns the input of the router (§10), the spectrum of the start noise (§11), the anchors of the target (§12) and the initialisation (§13).
 
-Numbers marked *measured* come from a GTX 1080 (sm_61) with random weights; numbers marked *estimate* are arithmetic on sizes, not measurements.
+Only the mathematics is here. How the weights are stored (NVFP4), how the experts are computed, how the memory of a large picture is kept and how the training samples are drawn: [notes.md](notes.md). The config keys are in
+[config.md](config.md), the usage in [guide.md](guide.md).
 
-Notation. `y ∈ R^{N×d}` the state of the `N` tokens of the picture (`N = h·w` positions of the VAE grid), `d` the width of the trunk (`D` in part II), `P` the prefix of the prompt, `σ` the
+Notation. `y ∈ R^{N×d}` the state of the `N` tokens of the picture (`N = h·w` positions of the VAE grid), `d` the width of the trunk, `P` the prefix of the prompt, `σ` the
 noise level, `temb` the embedding of `σ`. `RMSNorm(x) = x / √(mean(x²) + ε)` without a weight. `SiLU(x) = x·sigmoid(x)`.
 
 ---
-
-# Part I. The model
 
 ## 1. The whole model, from the picture and the command to the finished picture
 
@@ -60,11 +58,17 @@ original = W_up Emb[ids]                                         Emb: vocabulary
 T = RMSNorm_w( Readout( TextLayer_2( TextLayer_1(original) ) ) )   ∈ R^{L×d}                  RMSNorm_w: the final norm of the prompt, with a learned weight
 TextLayer(x) = x + Attn_causal(RMSNorm x)  then  + SwiGLU(RMSNorm x),  each added by the residual of the config, then the read of the per-layer embedding of the token ids (§8)
 P = [ T ; S ]                                                     ∈ R^{(L+K)×d}
+c = RMSNorm( mean of T over the text from the first field marker to <|im_end|> )     ∈ R^d        the command as one vector (the same for every step of the sampler)
 ```
+
+**The text part is a small transformer and starts as one, on one scale.** A word is a unit-rms vector (`Emb ~ N(0, 1)`; the rows of the bins of the statistics are at 0.7), `W_up ~ N(0, 1/128)` keeps it at unit
+rms, the weights of a layer are `N(0, 0.02²)` and those that write into the stream (the output of the attention and of the mlp) are `N(0, (0.02 / √(2 L_text))²)`, as in GPT and LLaMA, so that a layer adds a few per cent of the
+stream and the identity of a token is not drowned by the first layer. `W_S` is `N(0, 1/‖s‖²)` with ‖s‖ = 13.2 the norm of the vector of the statistics of a photograph, so that `S` is at unit rms like `T`. The mlp of a layer is
+about `8/3 d` wide and the ladder has 4 to 6 layers: the vocabulary is the part of the model with the most distinct inputs, and the commands come in two languages.
 
 The attention of a text layer is causal grouped-query attention with a 1-D RoPE, so the command tokens read earlier fields (`q` reads `p`, `m` reads `p` and `q`, ...), the block of statistics
 reads the whole command (it mixes "what is there" with "what is asked"), and the text part does not depend on the picture at all. `S` is projected directly and has no attention among `P`.
-A PAD position has its value zeroed and its key replaced by a learned `K_pad`, so it acts as a sink and no mask is needed. The keys and values of `P` for each attention block are made once and kept for
+A PAD position is masked out of the attention to the prefix (its score is −∞), so the command is attended over its words and not over the padding. The keys and values of `P` for each attention block are made once and kept for
 all steps of the sampler.
 
 ### 1.3 One evaluation of the trunk (once per step of the sampler)
@@ -72,7 +76,7 @@ all steps of the sampler.
 Given the noisy tokens `X_σ` (the sampler's current state), the clean source `z_x`, the features `f_x` and the prefix:
 
 ```
-y_0 = E_n(X_σ) + E_s(z_x) + W_r f_x                         E_n, E_s: 128 → d;  W_r: D_f → d.  The source enters by position, not as extra tokens
+y_0 = E_n(X_σ) + E_s(z_x) + W_r f_x + W_t c                E_n, E_s: 128 → d;  W_r: D_f → d;  W_t: d → d, N(0, 0.02²).  The source enters by position, not as extra tokens; the command c (§1.2) is added to every token
 p_l = per-layer vectors of the blocks, a normalised projection of y_0 (§8)
 y   = y_0 expanded to S identical streams (when the residual has streams, §7)
 for ro = 1 … R_out:                                          outer iterations, the weights shared, the state y carried on
@@ -81,8 +85,8 @@ for ro = 1 … R_out:                                          outer iterations,
     v̂_ro = head(y, temb_ro)                                  §1.4;  a head after every outer iteration in training, only after the last at inference
 ```
 
-The source is only ever added to `y_0` and then lives in the residual; the prefix is read by the attention blocks and, through the memories, by the experts. The sequence the trunk processes is just
-the `N` tokens of the picture.
+The source and the command are only ever added to `y_0` and then live in the residual (every stream of it); the prefix is read by the attention blocks and, through the memories, by the experts, and the command also
+modulates every sublayer (§2) and shifts the input of the shared experts. The sequence the trunk processes is just the `N` tokens of the picture.
 
 ### 1.4 The heads
 
@@ -93,7 +97,7 @@ depends on the time, and projected to the 128 channels of a token:
 
 ```
 (shift, scale) = Linear( SiLU(temb_ro) )                      d → 2d
-v̂_ro = proj_out( RMSNorm(Readout(y)) ⊙ (1 + scale) + shift )  d → 128;  proj_out starts as weak noise
+v̂_ro = proj_out( RMSNorm(Readout(y)) ⊙ (1 + scale) + shift )  d → 128;  proj_out is weak noise at the start (§13)
 ```
 
 The same weights serve every outer iteration (the head knows the iteration through `temb_ro`). In training every iteration's output is a prediction (deep supervision, §9); at inference the
@@ -116,7 +120,7 @@ not only on the picture.
 
 ```
 σ_i = e^μ / ( e^μ + 1/s_i − 1 ),   s_i = linspace(1, 1/steps),   σ_steps = 0           the schedule of FLUX.2 with the empirical shift μ(N, steps); 28 steps by default
-X ~ N(0, I)  ∈ R^{N×128}
+X = ε  ∈ R^{N×128}      white, N(0, I), or coloured by `flow.noise.beta` (§11)
 for i = 0 … steps − 1:   X ← X + (σ_{i+1} − σ_i) · v̂(X, σ_i)                          Euler; v̂ = the velocity head of the last outer iteration
 picture = clamp( ( VAE_dec( unpatchify( X · √(σ²_bn + ε) + μ_bn ) ) + 1 ) / 2, 0, 1 )
 ```
@@ -126,7 +130,7 @@ step: `low` is one outer iteration, `medium` the trained numbers, `high` and `xh
 embedding, router and bias).
 
 **In training** the same trunk is trained on triples `(x, command, y = F(x))` made by a teacher (operations in Lab, a grammar of programs, ImageMagick): `z_y` is the latent of the target,
-`X_σ = (1 − σ) z_y + σ ε` with `ε ~ N(0, I)` and `σ ~ logit-normal(0, 1)`, and the target velocity is `v* = ε − z_y`.
+`X_σ = (1 − σ) z_y + σ ε` with `ε` the start noise (`N(0, I)`, or the coloured one of §11) and `σ ~ logit-normal(0, 1)`, and the target velocity is `v* = ε − z_y`.
 
 ## 2. The looped trunk and the modulation
 
@@ -134,7 +138,7 @@ embedding, router and bias).
 iteration indices:
 
 ```
-temb       = MLP( sinusoid_256(1000 σ) )
+temb       = MLP( sinusoid_256(1000 σ) ) + W_c c               c: the command as one vector (§1.2), W_c: d × d, N(0, 0.02²)
 temb_ro    = temb + e_out[ro]                       outer iteration ro
 temb_ro,r  = temb_ro + e_in[r]                      inner iteration r;  beyond the trained number the last embedding is used
 e_out, e_in                                           learned, start as the sinusoidal features of the numbers 1, 2, ... at unit rms (periods 100 and 10000), so that the number of the round and of the iteration is as visible as σ
@@ -148,17 +152,18 @@ m_{ro,l} = Linear_{128→21d}( Linear_{d→128}( SiLU(temb_ro) ) ) + δ_l       
 mod_x(y) = RMSNorm(y) ⊙ (1 + scale_x) + shift_x          (the input of a sublayer);        y ← y + gate_x ⊙ branch
 ```
 
-The gates of the sublayers start as noise `N(0, 0.1²)` (`init.gate_std`), and the matrices of the exits (`proj_out`, the SSM's `W_B, W_C`, the value matrix of VGRAM, the output norm of the PLE read) as weak noise
-`N(0, 0.02²)` (`init.weak_std`), not zeros: at zero, the product of two zero factors (the gate and the output of the branch) has zero gradient in both, so nothing would learn. With the weak noise, 50 times weaker than
-the usual `1/√fan_in`, the exits are near zero and the gradient reaches the body at the first step; the gates are open far enough for a block to write from the first step, so what a block chooses and what the time says
-reaches the loss early. What stays at zero are the balancing biases (counters, not weights) and the sink key.
+The gates of the sublayers start as noise `N(0, 0.1²)` (`init.gate_std`), and the weights that write out of a part are never zeros: at zero, the product of two zero factors (the gate and the output of the branch) has zero
+gradient in both, so nothing would learn. The weights that carry the modulation and the command into the trunk (the modulator's `up`, `W_c`, `W_t`) are `N(0, 0.02²)` (`init.weak_std`, as in GPT), so that the sublayers hear them from the
+first step. The exits of what should not change the stream at the start (the head `proj_out`, the SSM's `W_B, W_C, W_Δ`, the offsets of the experts, the output norm of the PLE read) are weak noise, `N(0, (0.02 / √fan_in)²)`. The gates are open
+far enough for a block to write from the first step, so what a block chooses and what the time says reaches the loss early. What stays at zero are the balancing biases (counters, not weights), the shift and the scale of a block (`δ`) and the sink
+key. §13 has all the scales.
 
 **A block** on the outer iteration `ro`:
 
 ```
-(1) if the block has attention:  y ← y + gate_att ⊙ Attn( mod_att(y), P )               GQA over the noisy tokens that reads the prefix; bidirectional, a sink key, a sigmoid gate on the output
+(1) if the block has attention:  y ← y + gate_att ⊙ Attn( mod_att(y), P )               GQA over the noisy tokens that reads the prefix; bidirectional, a sink key, PAD masked, a sigmoid gate on the output
 (2)                              y ← y + gate_dw  ⊙ DW_in( mod_dw(y) )                  depthwise 3×3, dilation per block
-(3)                              y ← y + gate_sh  ⊙ Shared( mod_sh(y) )                 the shared expert
+(3)                              y ← y + gate_sh  ⊙ Shared( mod_sh(y) + W_s c )         the shared expert: the command shifts its input (W_s: d × d, at 0.1 rms at the start), before the router of the loop that follows
 (4) for r = 1..R_in:             y ← y + gate_{loop_r} ⊙ z_r                            the experts and the state of §3, §4
 (5)                              y ← y + gate_dwo ⊙ DW_out( mod_dwo(y) )
 ```
@@ -177,10 +182,11 @@ s_{i,e} = l_{i,e} / sqrt( mean_{e'} l_{i,e'}² + 10⁻⁶ )                     
 score   = s + b_{r,e}                                                                b: selection bias, aux-loss-free, its own for (block, iteration)
 ```
 
-`R(t)` is the rotation of the time of the pass, `t = (σ, ro, r)`: the noise level, the round of the outer loop and the number of the iteration of the inner loop (§16, **ToPE**). The experts are
-conditioned on it through the router, and that is what they are: which experts a token meets is a function of how noisy the picture is and of how far into the loops it is, so the computation is
-different at different times without being told what the time is, and the order of the iterations is part of what is chosen. The time acts on how the token is read and not as a term of its own, so
-the choice is always a function of the token and the time together. The time embedding `temb_{ro,r} = temb(σ) + e_out[ro] + e_in[r]` conditions the rest of the block (the modulation, the SSM, the memory reads).
+`R(t)` is the rotation of the time of the pass, `t = (σ, ro, r)`: the noise level, the round of the outer loop and the number of the iteration of the inner loop (§10, **ToPE**). The experts are
+conditioned on the time through the router: which experts a token meets is a function of how noisy the picture is and of how far into the loops it is, so the computation differs at different times and the order of the
+iterations is part of what is chosen. The time acts on how the token is read and not as a term of its own, so the choice is always a function of the token and the time together. The embedding
+`temb_{ro,r} = temb(σ) + e_out[ro] + e_in[r]` conditions the rest of the block (the modulation, the SSM, the memory reads). The command reaches the router through the state: the shared expert that precedes the loop reads it
+(§2, step 3), and so do the modulation, the attention to the prefix and the memories.
 
 **At least `min_new` new experts.** For `r = 1`: the top-`K` of the score. For `r ≥ 2`, with `prev` the set of the previous iteration for this token:
 `new` = the best `min_new` of the experts not in `prev`, `rest` = the best `K − min_new` of the others, `S_i = new ∪ rest`; the weights are the softmax of `s` over the set, times `K`:
@@ -258,8 +264,8 @@ R_i      = top-k_m over the candidates of  α_{i,s} + b_s
 r_i      = Σ_{s∈R_i} ( α_{i,s} / Σ_{R_i} α ) · W_v m_s ∈ R^{d_r}
 ```
 
-The balancing bias `b_s` moves like the one of the experts, on the slots that were candidates in the batch. What the bank gives that attention does not: an exact lookup of what a phrase
-means for processing (the row is what the loss made of "warm sunset"), not a computation.
+The balancing bias `b_s` moves like the one of the experts, on the slots that were candidates in the batch. The rows start as `N(0, 1)` and `W_k, W_v` as linear layers (§13). What the bank gives that attention does not:
+an exact lookup of what a phrase means for processing (the row is what the loss made of "warm sunset"), not a computation.
 
 ## 6. VGRAM: the visual n-gram bank
 
@@ -303,9 +309,8 @@ behind : (c, c←, c↑)               the same from the other side (one side al
 frame  : (c, g)                    the token in the picture: one phrase acts differently on a dark frame and on a light one
 ```
 
-There is deliberately no key of the coarse code alone: it takes only `2^coarse_bits` values and recurs in all samples (100% on the toy data), so it would be the same as a text slot
-without the content. *Measured on the toy set*: the coarse code repeats 100%, the code with the frame 70%, the fine code 24%, the neighbours 16%; the benefit of the bank on real photos is
-not measured.
+There is deliberately no key of the coarse code alone: it takes only `2^coarse_bits` values and recurs in all samples, so it would be the same as a text slot without the content. The finer the key, the less often it
+recurs: the code with the frame, the fine code and the codes with the neighbours are the ones that tell a place apart, and they need data to repeat.
 
 ### 6.4 The slots
 
@@ -338,13 +343,10 @@ R_i       = top-k_v over the valid candidates of  α_{i,s} + b_{σ(i,s)}
 r_i^vis   = W_v ( Σ_{s∈R_i} α_{i,s} m_{σ(i,s)} / Σ_{R_i} α )              d_h → d_v
 ```
 
-`σ(i,s)` is the slot of candidate `s` of token `i` (`−1`: none, never chosen). The rows start as `N(0, 0.02²)` and `W_v` as weak noise: a slot that was never trained (most of them on a small
-set: 83% in an early experiment) reads as nearly zero into the experts and not as a random vector. Balancing as in §5, on the slots that were candidates in the batch.
+`σ(i,s)` is the slot of candidate `s` of token `i` (`−1`: none, never chosen). The rows start as `N(0, 1)` and `W_v` at the scale of a linear layer, so that the read is at the scale the experts can use from the first step (§13).
+Balancing as in §5, on the slots that were candidates in the batch.
 
-**Cost and cache.** The slots do not depend on `σ` or on the noisy tokens, so they are made once per sample (at inference once per edit, over all steps of the sampler). A matrix of the
-rows of all candidates would be `N K d_h` numbers (`9216 · 128 · 64 · 4 B = 302 MB` for a 2K picture); the kernels of inference keep the slots (`N K` integers, 4.7 MB), the table
-(`R d_h`, shared) and `ρ` over the table (`R`), and read `m_{σ(i,s)}` where it is needed: the scores kernel for every candidate, the weighted sum for the chosen ones. The result is the same
-as with the matrix; the PyTorch path (training, and the blocks that cannot run on the kernels) makes the matrix once and keeps it.
+The slots do not depend on `σ` or on the noisy tokens, so they are made once per sample. How they are kept for a large picture: [notes.md](notes.md) §4.
 
 ## 7. Residual connections: four families, one per block
 
@@ -395,160 +397,10 @@ L = L_fm + L_col + L_stat + L_align
 `Lab` is sRGB → linear → XYZ → Lab, differentiable, divided by 100 so that the three channels have one scale; `ΔE76` the mean over pixels divided by 100; `S(·) ∈ R^82` the soft statistics of a
 picture in the scales of the tokens of the prompt (28 percentiles of L, R, G, B, means and spreads of Lab, 3 × 16 soft histogram bins). The colour terms are computed on one random window of at
 most 16 × 16 tokens: the decoded one-step estimate against the same window of the target (statistics of the window included), and `ω(σ)` per sample, so the colour is only learned at small noise.
-Only the samples with `ω > 0` are decoded (the term is the sum over them divided by the whole batch, which is the mean with zeros for the others: the value and the gradients are the same), and
-the decoder runs backward block by block (each up block of the VAE keeps its input and is run again alone), so a window costs the activations of one block. *Measured* (batch 2, a 256 × 256 px
-window, GTX 1080): the memory above what the step holds fell from 3.2 GiB to 1.9 GiB when both samples count, and to that of the trunk alone (1.2 GiB) when one does; `crop_tokens` of 8 is 1.2 GiB.
-`L_stat` compares `Ŝ` with `S(y)` of the whole target picture (cached once). `L_align` pulls the routing signature toward the pooled embedding of the command (stop-gradient on the embedding; `T` over the
+The term is the sum over the samples with `ω > 0` divided by the whole batch, which is the mean with zeros for the others. `L_stat` compares `Ŝ` with `S(y)` of the whole target picture (made once with the record). `L_align` pulls the routing signature toward the pooled embedding of the command (stop-gradient on the embedding; `T` over the
 text positions from `<|vg_scene|>` to `<|im_end|>`, which do not depend on the picture). The statistics of the **source** go into the prompt, never those of the target.
 
-## 10. Sizes of the ladder
-
-The ladder names a model `total-Aactive`. *Active* is what a token meets in one iteration of the inner loop: the blocks without experts, `K` of the `E` experts, the router of one iteration,
-the layers that read and write the token; the tables of the banks, the embeddings and the prompt layers are not counted, nor is the reuse of the weights by the loops.
-
----
-
-# Part II. Numerics of the implementation
-
-## 11. NVFP4 weights
-
-### 11.1 The format
-
-A weight tensor `W ∈ R^{R×K}` is stored as
-
-```
-codes   c_{rk} ∈ {0..15}      E2M1: sign bit + {0, 0.5, 1, 1.5, 2, 3, 4, 6}, two per byte (column 2j in the low nibble)
-scales  s_{r,⌊k/16⌋}          one byte per 16 values of a row: E4M3, or UE5M3 (unsigned, 5 exponent bits)
-global  g_r = amax_r / (6 S)  S = 448 for E4M3 scales, 114688 for UE5M3;  amax_r the amax of the tensor the row belongs to
-value   Ŵ_{rk} = e2m1(c_{rk}) · s_{r,⌊k/16⌋} · g_r
-```
-
-Quantization (the arithmetic of Transformer Engine, used by `nvfp4effma.quantize` and by `pack.py --dtype nvfp4`): `S_enc = min(6 S / amax, FLT_MAX)` and `S_dec = 1 / S_enc` (that is `g`), the
-scale of a block is `s = RNE_sat(block_amax · S_enc / 6) = block_amax · S / amax` (at most `S`: the byte is a number in the range of the scale type, and the global brings it back), and a
-value is `E2M1_RNE_sat(x / (s · S_dec))`. Then `s · g = block_amax / 6`: the largest value of a block is the code `6`, every block is quantized relative to its own maximum. A QAT checkpoint
-already holds codes in this form, so loading it introduces no further rounding.
-
-**Stacking.** The weights of the experts are separate tensors, each with its own `amax`. A stack has `E m` rows and one global per row (`g_r` repeated over the rows of a tensor), so experts
-of different magnitude share one matrix and one launch. All tensors of a stack must have one scale type and one `S`; otherwise the block runs on dense weights.
-
-**Bytes.** `1/2 + 1/16` per weight plus 4 per row: `≈ 0.5625`, against 4 for float32. The experts of the 2.5B ladder model take 1.2 GiB on the card this way (*measured*, the masked copies of
-SwiMGLU included); the whole model is about 10 GB dense.
-
-### 11.2 The masks of SwiMGLU stay on the grid
-
-`(M ⊙ W)_{rk} = M_{rk} · Ŵ_{rk}` is again a value of the same format with the same scales and global, because zero is the code `0`: clearing the nibble where `M_{rk} = 0` gives the masked weight
-exactly, with no new rounding. The four masked copies are four arrays of codes over one array of scales; the masks themselves are stored as one bit per weight (bit `k mod 8` of byte `⌊k/8⌋`) and expanded
-on the device only while the stack is built. A SwiMGLU expert is `5 · 0.5 = 2.5` bytes per weight of `W` for the five code arrays (and `5/16` for their scales) against 20 for a dense stack, and no
-`4 h d` float32 logits exist at inference.
-
-### 11.3 Two ways to take the activations
-
-The GEMMs are those of NVFP4EffMA; both decode the weights inside the product, so no dense copy exists.
-
-**W4A16 (`exact`).** `acc ← fma(e2m1_{rk} · s_{r,blk}, x_{jk}, acc)` (the product `e2m1 · s` is exact in FP32), one FP32 fused multiply-add per product with the activation in its own type, and the
-global factor once in the epilogue, `y = g_r · acc`. So it is the product with the decoded dense matrix `Ŵ` up to the order of the sums, and it is what the QAT of training computes (`act = exact`).
-*Checked:* the whole model against the model with the decoded dense weights, max difference `2·10⁻⁴` of the largest velocity; one block with the choice of experts fixed, `10⁻⁴`.
-
-**W4A8 (`int8`).** The activations are quantized per block of 16 values of a row:
-
-```
-sb = max_{i∈block}|x_i| / 127          q_i = RNE(x_i / sb) ∈ [−127, 127]
-y = Σ_blocks  g_r · ( Σ_i (2 e2m1_i) q_i ) · s_{r,blk} · sb_blk · ½              the inner sum is an exact integer: 2·e2m1 ∈ {0, 1, 2, 3, 4, 6, 8, 12}
-```
-
-an integer dot product of 16 terms on DP4A (sm_61 and up). *Measured:* about 2 times faster than cuBLAS on the experts of `v0id-img-ref`, 1.4 times faster than W4A16 over a whole pass.
-
-*The noise.* The rounding error of an activation is uniform in `±sb/2`, variance `sb²/12`. For a block of 16 values of rms `σ_x` the maximum is about `2σ_x`, so `sb ≈ σ_x/64` and the relative
-error of one activation is `1/(64√12) ≈ 0.45%` of its rms; a dot product adds independent errors weighted by the weights, so an output has an error of the same order: *measured* `4.7–4.9·10⁻³` against the
-exact GEMM on the same codes. It perturbs every activation, and two things follow: (1) the router takes a top-`K` of scores, so a token whose scores are close may choose another expert, and its result
-differs by far more than the noise (which is why the end-to-end difference is bounded by its mean and the accuracy of the GEMM is checked at a fixed choice of experts); (2) the model was trained with
-`exact`, so W4A8 is an approximation whose effect on the quality of a trained model has not been measured, and it is a switch, not a default.
-
-## 12. The memory enters the experts as a separate product
-
-A dense stack would carry the memory in the same matrix, with the input row `[x | r]` of width `d + d_r` and zero padding where a weight does not read a part:
-
-```
-SwiGLU : rows [G 0; U M]          multiply-adds per pair 2h(d + d_r),    zeros multiplied  h d_r
-SwiMGLU: rows [W 0; M_m⊙W 0 (×4); 0 M]     6h(d + d_r),                  zeros multiplied  5 h d_r + h d
-```
-
-The NVFP4 path uses the identity `[x | r][A | B]ᵀ = x Aᵀ + r Bᵀ`: one product with `k = d` over the `2h` (gate, up) or `5h` (`W` and its four masked copies) rows, and one with `k = d_r` that is
-accumulated into the up half (SwiGLU) or written into the `E` columns (SwiMGLU): `2hd + h d_r` and `5hd + h d_r` multiply-adds, no zero multiplied. `z` has `2h` columns (SwiGLU) or `5h`/`6h`
-(SwiMGLU without/with memory), and the activation kernels read `F | G_1..G_4 | E` as the formulas of §3; the four SiLU products are never stored.
-
-## 13. The grouped GEMM
-
-After the sort by expert the rows of expert `e` are `[o_e, o_{e+1})` (the prefix sums of the counts `n_e`, `Σ n_e = n`) and the product is `C_e = X_e W_eᵀ` for every `e`, `E` products of
-heights that depend on the data. The host does not know the heights, so the work is cut into tiles of `BR` rows of one expert by 64 columns, and the schedule is made on the device:
-
-```
-t_e = ⌈n_e / BR⌉ row tiles,   T_e = Σ_{j<e} t_j  (written by the same pass that makes the offsets)
-grid = ( ⌈n / BR⌉ + E ) · ⌈M / 64⌉ blocks  ≥  Σ_e t_e · ⌈M/64⌉              (a partial tile per expert is the most the split can make)
-block β: column tile β mod ⌈M/64⌉, row tile ρ = ⌊β / ⌈M/64⌉⌋; ρ ≥ T_E → return;  e = the largest e with T_e ≤ ρ (binary search; experts without tiles repeat a start);
-         first row o_e + (ρ − T_e) BR,  height min(BR, o_{e+1} − first)
-```
-
-Two tiles by the mean rows per expert: `128 × 64` and, under 64 rows per expert, `32 × 64`. The padding is `BR⌈n_e/BR⌉ − n_e < BR` rows per expert, about `BR/2` on average, so the wasted fraction is of
-the order `BR / (2 n/E)`: large for a tall tile when experts get few rows. Every output is one thread's sum over `k` in a fixed order, so a run gives the same numbers every time. *Measured*
-(`v0id-img-ref`, a whole pass, cuBLAS per expert → grouped): 576 tokens 120 → 95 ms, 1152 tokens 173 → 164 ms, equal from about 500 rows per expert; float32 before Volta only.
-
-## 14. Pieces of the tokens, and the memory of a large picture
-
-**Tokens are independent.** For a token the result of the experts depends on its `u_i`, `r_i`, the chosen set and weights and on the weights of the experts, and on nothing of another token;
-the sort only reorders the rows and the combine puts them back. So the experts of `N` tokens equal the experts of any split into pieces. The router, the state of §4 and the memory reads are per
-token too, except the normalisation of the read of the state (§4), which takes one number per item, computed before the experts of the iteration run; the depthwise convolution and the attention are not
-per token and are not cut. A piece is `max(1, ⌊ chunk_mb · 2^20 / (K (2d + d_r) b) ⌋)` tokens (`(2d + d_r) b` bytes per pair: the input row and the
-output row; the other buffers are smaller multiples), whole items when the batch has several (the modulation is per item).
-
-*Estimate* for the 2.5B model at 2K (`d = 2048`, `d_r = 128`, `K = 4`, float32): 16.9 KB per pair, `192 MB` is 11.9 k pairs, 2,979 tokens, so 4 pieces of the 9216 tokens and the buffers of the experts
-are a third of the size.
-
-The buffers that grow with `N` at 2K, float32 (*estimates*): the state `[N, S, d]` 300 MB; `u`, the mixed input, the branch `[N, d]` 3 × 75 MB; the experts without pieces `x`, `out`, `z`, `h` about
-800 MB; the rows of the visual candidates 300 MB (not made any more, §6.5); the scores of the text bank `[N, C]` up to 90 MB; in PyTorch the read of the per-layer embedding and the mixing of the streams make
-temporaries of the size of the state, which is why those read the tokens in pieces (2048) and add in place. *Measured* on the 2.5B ladder model at 9216 tokens: 1.83 GiB of dense weights and 1.2 GiB of
-NVFP4 weights on the card, PyTorch peak 4.02 GiB, a pass 18.1 s (W4A16) and 15.3 s (W4A8); the GEMMs of the experts are a much smaller part of the time than at 576 tokens, and the rest has not been profiled.
-
-## 15. The stream of training samples
-
-The data of a run is a list of records `R = (r_1 … r_n)` of the training photos (a record is a photo, a program of the teacher and its phrasings; the combinations held out for the composition
-test are not in it) and a seed `σ`. Nothing else is stored, and every quantity below is a function of `(R, σ)`.
-
-**Order.** The sources (distinct photos) are ordered by their hash. In epoch `e` they are permuted by `rng(σ, 1, e)`, and the records of each source follow it in the order of the manifest, which
-gives the sequence `π_e` of the `n` records. The infinite order puts epoch after epoch: the record at position `p` is `π_{⌊p/n⌋}[p mod n]`.
-
-**Window.** With a pool of `K` records and a rotation `ρ`, batch `s` (0-based) sees the positions `W_s = [ρ s, ρ s + K)`: `ρ` records are replaced per batch. A batch of `B` samples takes
-`B` distinct positions of `W_s` drawn by `rng(σ, 2, s)`, and for each a seed from the same generator, which decides the phrasing of the command (one of the 2 to 5 the record has) and whether the
-caption is dropped (with probability `empty_rate.scene`). A record stays in the window `K/ρ` batches, so it is drawn `B/ρ` times on average (2 for `B = 2, ρ = 1`), and `ρ/B` records are made per
-sample drawn; `ρ > B` makes records that are never drawn. A run from batch `s_0` needs only the entries of `W_{s_0}`: the batches before it are not made.
-
-**The crop.** The photo of size `(W, H)` is scaled by `max(w/W, h/H)` to `(W', H')` to cover the crop `(w, h)`, and the crop sits at `(⌊u (W' − w)⌋, ⌊v (H' − h)⌋)` with `(u, v) = rng(σ, 3, p)`
-for the record at position `p` of the infinite order (`(½, ½)`, the centre, for the validation records and with `random_crop` off): a record that comes again in the next epoch has a
-new `p`, so it shows another part. A photo with `W' = w` and `H' = h` (16:9 for 512 × 288) has nothing to choose. *Measured* on the 319 training photos of the refs folder: 279 have more than 8 px
-to choose from, the median overflow is 96 px and the largest 1224 px. The encodings of the source (the VAE and C-RADIO) are shared by the records that have the same corner, so the cost is
-that of one pass per distinct crop: 40 records took 16 s with the centre (9 C-RADIO passes) and 42 s with a random crop (34 passes) on a Tesla P4. *Estimate*, not measured on the card of the
-run: at `ρ = 1` the build is a few per cent of a step with the centre and about a seventh with a random crop, taken from the card in a thread beside the step.
-
-**The tone of the source and the way a command is typed.** With probability `p_j` (`source_jitter`), decided by `rng(σ, 4, p)`, the cut source `x` is replaced by `x' = Q(T_j(x))`, where `T_j` is a program of the
-teacher with one to three distinct operations out of exposure `ev ∈ [−1, 1]`, contrast `∈ [−0.4, 0.4]`, saturation `∈ [−0.5, 0.5]`, warmth `∈ [−0.5, 0.5]` and tint `∈ [−0.4, 0.4]`, each value
-uniform to two decimals, and `Q` the return to the 8-bit grid. Everything after is made from `x'`: the latents and the features, the statistics that enter the prompt, and the target `T_r(x')` of
-the program `r` of the record, so the label is as exact as before. With probability `p_t` (`prompt_noise`) the `edit` field is typed otherwise: a case (as written, lower, first letter up), a filler
-opening with probability 0.4 (six per language), a closing full stop or exclamation mark (half of the draws none). *Measured* on 80 training photos of the refs folder with the ranges above: the
-median of the mean change of `L*` of a photo is 2.4 of 100 (the 90th percentile 10.0), of the chroma 4.3 (8.0), and the share of clipped pixels goes from 15.0% to 16.0%; the spread of the mean
-`L*` between photos (27) does not change, because that folder is not tonally narrow to begin with (screenshots, cut-outs on white), so *how much this helps training has not been measured*. Building a
-record takes 1.20 s with it against 1.03 s without (the random crop on in both), on a Tesla P4.
-
-**What a record costs.** The entry holds the latents of the source and of the target (`2 · 576 · 128` half numbers: 0.28 MiB at 512 × 288), the target picture (`288 · 512 · 3` bytes, 0.42 MiB, the
-colour loss compares against it), and the statistics, and shares the C-RADIO features of its source (`576 · 1152` half numbers, 1.27 MiB), which the records of one source (together in the
-order) reuse. *Estimate*, `K = 100` over about 22 sources: 100 MiB. *Measured*: a pool of 100 fills in about a minute on a GTX 1080 (C-RADIO and one VAE pass per source, the teacher and one VAE
-pass per record), and with `ρ = 4, B = 2` the steps ran at 0.34 to 0.48 images a second against about 0.6 with a cache, the build taking its share of the card. *Estimate* (arithmetic, not measured):
-`ρ = 1` makes four times fewer records per sample drawn than `ρ = 4`, and the slowdown should shrink with them.
-
-**Determinism.** The order, `W_s`, the draw and the phrasing are the arithmetic above; the picture of a record is the exact teacher on the 8-bit crop of the photo (numpy, no random state but the
-seed of the grain that the program carries), encoded by the frozen VAE and C-RADIO. The batches are therefore the same at every run on the same photos up to the nondeterminism of the card's
-convolutions (the latents differ in the last bits); the hash of a photo is checked when it is read, so a changed file stops the run instead of changing the data.
-
-## 16. ToPE: the time as a rotation
+## 10. ToPE: the time as a rotation
 
 **ToPE** (temporal positional encoding) is to the time of a pass what RoPE is to the position of a token: the time is not added to a vector, it turns it. A pass has three coordinates of time, the noise
 level `σ ∈ (0, 1)`, the round of the outer loop `ro` and the iteration of the inner loop `r`; they enter the router (§3) as one rotation of the channels in pairs.
@@ -581,7 +433,137 @@ time, so the time can not make the choice independent of the token, and the part
 tokens of a picture, its gradient is the sum over them with one sign, and an optimizer that moves every weight by about the same step raises it far faster than the token's part (Adam), until it alone decides the
 choice. (3) The gradient is that of an isometry: through `R` it keeps its norm, to the weights `W` and to the phases `φ` alike (`∂l_e/∂φ_i = ⟨J R u, w_e⟩`, `J` the quarter turn of the pair).
 
-**Where it is not used.** The time embedding `temb` (`MLP(σ)` plus `e_out`, `e_in`) still conditions the modulation of every sublayer, the step `Δ` of the SSM and the queries of the memory reads: those scale and shift
+**Where it is not used.** The time embedding `temb` (`MLP(σ)`, the command, `e_out`, `e_in`) conditions the modulation of every sublayer, the step `Δ` of the SSM and the queries of the memory reads: those scale and shift
 features. ToPE is where a choice is made. The experts themselves are not turned: the same expert on the same input gives the same output at every time, and what changes is which experts the token meets.
 
-**Cost.** `R u` is `3d` multiplications and additions a token and an iteration (the pairs are independent), `P (ro_max + r_max)` learned angles in the model and no other parameter: the router is `2d × E` weights per iteration, none of them reads `temb`. The cosines and sines of a pass are made once, `[B, P, 2]` per iteration, and the inference kernel turns `u` and the read to float with one elementwise launch before the GEMM of the router.
+**Parameters.** `P (ro_max + r_max)` learned angles and no other: the router is `2d × E` weights per iteration, none of them reads `temb`. What `R u` costs: [notes.md](notes.md) §4.
+
+## 11. The spectrum of the start noise
+
+The flow carries a start noise `ε` to the latent `z_y`: `X_σ = (1 − σ) z_y + σ ε`, `v* = ε − z_y`. White noise has no spatial structure: a pixel of it says nothing about its neighbour, while a picture has most of its energy at the
+low frequencies (the power spectrum of a photograph falls as `f^-2`). `flow.noise.beta` (1 by default; 0 is white) gives `ε` the amplitude spectrum `f^-β` over the grid of the latents of the VAE (the latent has `H' × W'` pixels, `H' = 2h`, `W' = 2w`
+for a grid of `h × w` tokens):
+
+```
+ε_c = Re F⁻¹( A ⊙ F(w_c) ),   w_c ~ N(0, I) of size H' × W',   A(f) = f^-β / s,   f = |(f_y, f_x)| in cycles per latent pixel,   s² = mean over the grid of f^-2β
+```
+
+a field for every one of the 32 latent channels on its own (the channels are independent), then cut into tokens as the latents are (patchify, pack). `F` is the orthonormal transform, so `s` is exactly what makes the variance of `ε`
+equal to that of the white noise it filters: unit. The zero frequency takes the amplitude of the lowest non-zero one, so a field keeps a mean of its own. `ε` stays Gaussian (a linear filter of a Gaussian), `β = 0` is `torch.randn`
+itself, and the target `v* = ε − z_y` uses the same realisation of `ε` that `X_σ` was made of. The sampler starts from `ε` of the same law, drawn the same way; the law is a key of the model and is stored with it.
+
+The correlation of a latent pixel with its neighbour grows with `β` (0 for white noise), and the log-log slope of the power spectrum is `−2β`.
+
+## 12. Anchors: the loss holds the detail of the target
+
+The flow loss is a mean over all tokens, so a token of sky counts as much as one with the letters of a sign. The **anchors** of the target picture are the points that hold its detail: the corners of letters, the eyes, the
+turns of contours. `train.loss.anchor` makes the loss answer for them in three ways, each with a coefficient of its own (0 is off):
+
+| term | key | acts on | what it asks |
+|---|---|---|---|
+| weight | `weight` (`λ_w`) | the flow loss of every token, at every noise level | a token that holds anchors counts more |
+| colour | `color` (`λ_c`) | the decoded window of the colour loss, at small noise | the colour of the result at an anchor is the colour of the target there |
+| position | `position` (`λ_p`) | the same window | the detail near an anchor is at the same place, and as strong, as in the target |
+
+Only the anchors of the **target** are used (not of the source, not of the prediction), and they are made without gradient. Notation of this section: `I` is the
+target picture (RGB in `[0, 1]`, a pixel is `(x, y)`), `P = 16` the pixels of a token, `κ = per_token` (6).
+
+### 12.1 The anchors of a picture
+
+`A(I) ∈ R^{K×6}`, a row `(x, y, R, G, B, α)` per anchor: its pixel, the colour of `I` there, `α = 1`; `K` is what the picture has. A point is an anchor where a window of the picture is unlike every shifted copy of itself
+(the Moravec measure). At a scale `(r, s)` (the radius of the window and the step of the shifts, in pixels), with the eight shifts `δ ∈ s·{(0,1), (1,0), (1,1), (1,−1), (1,2), (2,1), (1,−2), (2,−1)}`:
+
+```
+m_{r,s}(p) = min_δ  box_r( ‖I(·) − I(· + δ)‖² )(p)                      the least change of the window round the pixel p under a shift
+score(p)   = Σ_{(r,s) ∈ {(1,1), (3,2), (7,4)}}  clip( m_{r,s}(p) / max(q99(m_{r,s}), φ), 0, 4 )                 q99: the 99th percentile over the picture; φ = 3 (4/255)²
+```
+
+Along a plain edge one shift changes nothing, so an edge alone scores low, and its ends and turns score high. The division by `q99` makes the score a number of the same size in every picture; `φ`, the contrast of 4 levels of 8 bits,
+keeps a flat picture with a little noise from being scaled up. The score is 0 in the margin of the picture that a shift reaches over.
+
+**Choosing the anchors.** The score is cut into cells of 4 × 4 pixels. The pixel of the highest score of a cell is a candidate `c` with the weight `w_c = score(c)²`, if `score(c) > max(0.1 q99(score), 0.25)` (so a picture with no detail has
+no candidates: the ripple of one level of 8 bits scores 0.15, the `q99` of a photograph is about 2.7). Anchors are chosen in rounds until the candidates within `R` pixels of an anchor (`R = radius`, 4) hold the share
+`γ = coverage` (0.98) of `Σ w_c`. A round takes the uncovered candidates that are the heaviest in their 3 × 3 cells and over half of the heaviest one that is left, then marks the candidates within `R` of them as covered: the
+heaviest first, a level at a time, so that the set does not overshoot `γ` by a whole round.
+
+### 12.2 The weight on the tokens
+
+An anchor at the pixel `(x, y)` gives its unit of mass to the four token centres nearest to it, bilinearly (the centre of token `j` is at `(j + ½)P`), so an anchor on the border of two tokens loads both. With `n_i` the mass that
+token `i` got (the number of anchors in it):
+
+```
+W_i  = min( n_i / κ, 1 )                                                                   the density of the anchors on token i, at most 1: κ anchors a token is as much as it counts
+L_fm = Σ_ro w_ro · mean_{b,i}( (1 + λ_w W_{b,i}) · e_{ro,b,i} ),      e_{ro,b,i} = mean over the channels of (v̂_{ro,b,i} − v*_{b,i})²
+```
+
+`W` has no gradient and is not divided by `K`: more detail in a picture puts more weight on it in all; `κ` and `λ_w` set how much. The gradient of the loss in a token is that of the plain one times `1 + λ_w W_i`. The plain mean (`λ_w = 0`) is what the log, the validation and the choice of
+the best checkpoint follow, so a run with anchors and a run without are compared on one number.
+
+### 12.3 Colour and position in the decoded window
+
+The colour loss of §9 decodes a window `Ω` of at most 16 × 16 tokens from the one-step estimate `ẑ = X_σ − σ v̂`, for the samples whose noise is small (`ω(σ) > 0`), and the gradient goes back through the frozen decoder to the
+latents, block by block. The two terms below use that same decoded window `Î` (so they add no pass of the decoder) and the target `I` cut to it. `S_Ω` is the set of anchors of `I` that lie in `Ω`; `Cap = (tokens of Ω) · κ` is the
+capacity of the window; `ω` is the weight of the sample of §9. Nothing is divided by the number of anchors, only by `Cap`: a window with more detail weighs more, as the weight of §12.2 does.
+
+**Colour.** The colour of the prediction at the pixel of an anchor is the colour of the target there; the mean over the 3 × 3 pixels round it keeps one pixel from deciding:
+
+```
+L_c = ω Σ_{a ∈ S_Ω}  mean_{3×3 pixels round a} | Lab(Î) − Lab(I) | / 100 / Cap
+```
+
+**Position.** Where is the detail near an anchor `a`? Read the score of §12.1 in a search window `N_a` of ±`2τ` pixels round `a` (`τ = tolerance`, 16: one token), in the target and in the prediction. The score of the prediction is
+made with the divisors `q99` of the target (constants), so that the two are on one scale, and it is a differentiable function of the pixels of `Î`. A picture is learned through a **smooth score**, the same function for the target and
+for the prediction: the least change over the eight shifts is a soft minimum (`−0.2 · log mean exp(−m_δ / 0.2)` in the units of the divisor, so that the gradient reaches all eight shifts and not the one that is the least), the clip at 4 is
+`4 tanh(x / 4)` (it does not cut the gradient where the prediction has more detail than the target), and the window is continued by its border pixels before the shifts, so that the score is there up to the border. Turn the
+score `s` of each picture into a soft argmax over `N_a`:
+
+```
+π(q) ∝ exp( s(q) / 0.5 ),   q ∈ N_a                      a distribution over the pixels of the window
+m = Σ_q π(q) (q − a)         e = Σ_q π(q) s(q)             where the detail is (an offset from a), and how strong it is
+```
+
+With `(m_I, e_I)` taken from the score of the target and `(m_Î, e_Î)` from that of the prediction:
+
+```
+L_p = ω Σ_{a ∈ S_Ω}  huber( ‖m_Î − m_I‖ / τ ) / Cap              the detail is at the same place as in the target, to within a tolerance τ
+L_e = ω Σ_{a ∈ S_Ω}  | e_Î − e_I | / (4 Cap)                      and as strong: a flat prediction has hardly a displacement to speak of, only a level
+```
+
+`huber(d) = d²/2` for `d < 1`, `d − ½` beyond: quadratic inside one tolerance, so the pull is gentle near the place and constant far from it. The total is `L = L_fm(weighted) + … + λ_c L_c + λ_p (L_p + L_e)`.
+
+**Why the comparison is with the score of the target.** The anchors of the prediction would need an extractor, which is not differentiable, and a matching of two sets of points. Here the target says where the anchors are, and the same
+differentiable score is read at the same places in both pictures, so for the target itself all three terms are 0, whatever else is near an anchor.
+
+**Limits.** The search window must lie inside the decoded window: an anchor nearer than `2τ` pixels to the border of `Ω` has no position term (192 × 192 pixels of a 256 × 256 window remain at `τ = 16`; 64 × 64 of
+a 128 × 128 one at `τ = 16` and 96 × 96 at `τ = 8`). The smooth score near the border sees the picture continued by its edge pixels, the same in the target and in the prediction, so it is a little lower there than with the
+real context. The soft argmax reads the strongest detail of the window and does not place a detail to the pixel; a smaller `tolerance` tightens it. What the terms cost: [notes.md](notes.md) §7.
+
+The measure takes a fine texture (sand, brush strokes, grain of a few levels) for detail, as it cannot tell it from one at a single scale; such a picture gets dense anchors all over and a weight that saturates.
+
+## 13. Initialisation
+
+Every weight starts from a zero-mean normal; the table gives the standard deviation. Three rules decide it. A weight that is read by a sum over many inputs is scaled so that its output keeps the size of its input (transformer-style).
+A weight that leaves a block into the residual path starts small, so that a fresh model is close to the identity and the first steps change it gently. And nothing starts at exactly zero where a gradient has to reach it: a weak noise
+stands in for the zero.
+
+| Weights | Start | Why |
+|---|---|---|
+| word embedding of the text part | `N(0, 1)` (the bins of the statistics tokens `0.7`) | unit rms in, `RMSNorm` before every sublayer |
+| `W_up` (embedding to `d`) | `N(0, 1/embedding_dim)` | keeps the rms of the embedding |
+| weights of the text layers (attention, MLP) | `N(0, 0.02²)` | the transformer default |
+| output projections of the text layers | `0.02 / √(2L)`, `L` the layers of the text part | a sum of `2L` residual branches keeps its size |
+| `W_S` (the statistics of the prompt into `S`) | `1 / 13.2` | the statistics tokens have the scale of the words |
+| gates of the sublayers (`init.gate_std`) | `N(0, 0.1²)` | the gates start open, so a block writes from the first step |
+| weights of the residual families (`static`, `mhc`) | `N(0, 1/width)` (`1/(streams·d)` for the dynamic mixing) | the mixing keeps the size of the streams |
+| `modulator.up`, `W_c` (command into `temb`), `W_t` (command into `y₀`) | `N(0, 0.02²)`, absolute | an exit of the modulation, small whatever its fan-in |
+| `W_s` (command into the shift of the shared expert) | rms `0.1` of the shifted input | |
+| `proj_out`, the `b`, `c`, `Δ` of the SSM, the offsets, the norm weights of PLE | `N(0, (0.02/√fan_in)²)` (*weak*) | a fresh model predicts a small velocity; a stronger head makes the first steps worse |
+| rows of the text bank and of VGRAM | `N(0, 1)` | the read is a sum of `top_k` rows, so a row has the size of an activation |
+| `W_k`, `W_v` of the readers, `mem_proj` | the default linear init, `U(±1/√fan_in)` | the read has a standard deviation near 0.3 at the start |
+| shift and scale `δ` of the modulation | `0` | the block starts unmodulated |
+| key of the sink of the attention | `N(0, 0.02²)` | |
+| `e_in`, `e_out` | sinusoidal features of the iteration and of the round, at the scale of the time embedding | learned from there |
+| phases of ToPE (`rot_in`, `rot_out`) | `U[0, 2π)` | the rotation of the router input starts spread over the circle |
+
+The router weights and the rows of the banks, the offsets and `δ` are not decayed by the optimiser (the groups are in [config.md](config.md)), and the dense AdamW has `ε = 10⁻¹²`, so the families whose gradient is small
+still move.

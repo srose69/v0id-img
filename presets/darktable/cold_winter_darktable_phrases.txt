@@ -1,0 +1,26 @@
+# The same look as cold_winter_lab, made by darktable with the style cold_winter_darktable.xmp (modules of darktable 4.6 with their parameters). Put this folder next to presets/ to build a dataset that has both.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+cold winter look
+icy blue winter tones
+make it feel frosty: cooler, a little paler
+a crisp, cold winter morning
+[ru]
+холодная зима
+ледяные синие зимние тона
+сделай морозным: холоднее и чуть бледнее
+свежее холодное зимнее утро
+[es]
+aspecto de invierno frío
+tonos azules helados de invierno
+que se sienta gélido: más frío y un poco más pálido
+una mañana de invierno fría y nítida
+[de]
+kalter Winter-Look
+eisige blaue Wintertöne
+lass es frostig wirken: kühler und etwas blasser
+ein klarer, kalter Wintermorgen
+[fr]
+look d'hiver froid
+tons bleus glacés d'hiver
+donne une impression de givre : plus froid et un peu plus pâle
+un matin d'hiver vif et glacial

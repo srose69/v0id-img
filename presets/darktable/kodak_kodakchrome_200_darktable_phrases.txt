@@ -1,0 +1,26 @@
+# The look of the film Kodak Kodakchrome 200 (slide film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into kodak_kodakchrome_200_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Kodak Kodakchrome 200
+Kodak Kodakchrome 200 film look
+shot on Kodak Kodakchrome 200
+make it look like Kodak Kodakchrome 200, a slide film
+[ru]
+Kodak Kodakchrome 200
+плёнка Kodak Kodakchrome 200
+снято на Kodak Kodakchrome 200
+сделай как на Kodak Kodakchrome 200, слайд-плёнка
+[es]
+Kodak Kodakchrome 200
+aspecto de película Kodak Kodakchrome 200
+fotografiado con Kodak Kodakchrome 200
+que parezca Kodak Kodakchrome 200, película de diapositivas
+[de]
+Kodak Kodakchrome 200
+Kodak Kodakchrome 200-Filmlook
+aufgenommen auf Kodak Kodakchrome 200
+lass es wie Kodak Kodakchrome 200 aussehen, ein Diafilm
+[fr]
+Kodak Kodakchrome 200
+look pellicule Kodak Kodakchrome 200
+photographié sur Kodak Kodakchrome 200
+donne l'aspect de Kodak Kodakchrome 200, une pellicule diapositive

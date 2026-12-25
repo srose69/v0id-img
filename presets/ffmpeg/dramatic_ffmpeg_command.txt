@@ -1,0 +1,1 @@
+ffmpeg -y -v error -i {src} -vf "vignette=PI/3.5,eq=contrast=1.3:saturation=0.9" {dst}

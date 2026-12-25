@@ -1,0 +1,1 @@
+ffmpeg -y -v error -i {src} -vf "colorbalance=rs=-0.15:gs=-0.05:bs=0.2:rm=-0.1:bm=0.15,eq=saturation=0.85" {dst}

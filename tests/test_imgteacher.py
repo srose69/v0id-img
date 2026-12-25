@@ -125,26 +125,13 @@ def test_random_programs_execute_and_round_trip(image):
     assert kinds == {'identity', 'blend', 'preset', 'ops'}
 
 
-def test_pair_is_written_losslessly_with_a_manifest(tmp_path, image):
-    from PIL import Image
-    program = T.Program(presets=['vivid'], exclude=['brightness'])
-    record = T.write_pair(tmp_path, 'a0', image, program, 'en')
-    x, y = np.array(Image.open(tmp_path / 'a0_x.png')), np.array(Image.open(tmp_path / 'a0_y.png'))
-    assert x.dtype == np.uint8 and x.shape == (40, 56, 3)
-    np.testing.assert_array_equal(x, np.rint(image * 255).astype(np.uint8))
-    np.testing.assert_array_equal(y, np.rint(T.execute(program, image) * 255).astype(np.uint8))
-    line = json.loads((tmp_path / 'manifest.jsonl').read_text().splitlines()[0])
-    assert line == json.loads(json.dumps(record)) and line['teacher'] == T.VERSION and line['fields']['not'] == 'do not change the brightness'
-
-
 @pytest.mark.skipif(shutil.which('convert') is None, reason='needs ImageMagick')
 def test_imagemagick_executes_its_subset(tmp_path, image):
     from PIL import Image
-    Image.fromarray(np.rint(image * 255).astype(np.uint8)).save(tmp_path / 'x.png')
-    program = T.Program(ops=[T.Op('saturation', 0.5), T.Op('contrast', 0.3)])
-    T.run_imagemagick(program, tmp_path / 'x.png', tmp_path / 'y.png')
-    y = np.array(Image.open(tmp_path / 'y.png')).astype(float) / 255
+    preset = T.Preset('more_colour', 'imagemagick', {'en': ['more colour', 'richer'], 'ru': ['ярче']}, command=T.imagemagick_line([('saturation', 0.5), ('contrast', 0.3)]))
+    T.check_preset(preset)
+    y = T.run_command(preset, image)
     assert y.shape == image.shape and not np.allclose(y, image, atol=0.01)
     assert lab(y)[..., 1:].std() > lab(image)[..., 1:].std()                          # more saturated
     with pytest.raises(ValueError):
-        T.imagemagick_command(T.Program(ops=[T.Op('grain', 0.5)]), 'a.png', 'b.png')
+        T.imagemagick_line([('grain', 0.5)])

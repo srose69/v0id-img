@@ -1,0 +1,31 @@
+# What a person would say for this look, a phrase a line. The lines before the first [xx] are English; [ru], [es], [de], [fr] start the phrases of another language (any two letters will do).
+# The first phrase of each language is its short name (the texts that blend two presets use it). Say what the look is, not what the numbers are.
+vivid colours
+make it pop: richer colours and more contrast
+punchy and saturated
+bold, vibrant colours
+boost the colours and the contrast
+[ru]
+яркие цвета
+яркие сочные цвета
+добавь сочности и контраста
+насыщенные, живые цвета
+усиль цвета и контраст
+[es]
+colores vivos
+hazlo resaltar: colores más ricos y más contraste
+intenso y saturado
+colores vibrantes y llamativos
+aumenta los colores y el contraste
+[de]
+lebendige Farben
+lass es knallen: satte Farben und mehr Kontrast
+kräftig und gesättigt
+leuchtende, intensive Farben
+Farben und Kontrast verstärken
+[fr]
+couleurs vives
+fais ressortir : couleurs plus riches et plus de contraste
+percutant et saturé
+couleurs éclatantes et intenses
+renforce les couleurs et le contraste

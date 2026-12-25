@@ -1,0 +1,26 @@
+# A look made by a script of your own (the backend `script` runs any command line); the command is in posterize_script_command.txt. One phrase a line; the lines before the first [xx] are English.
+# The first phrase of each language is its short name (the texts that blend two presets use it).
+posterize
+poster-like flat colour bands
+reduce the colours to a few flat levels
+a graphic, screen-printed look
+[ru]
+постеризация
+плакатные плоские полосы цвета
+сведи цвета к нескольким плоским уровням
+графичный вид как при шелкографии
+[es]
+posterizar
+bandas de color planas como en un cartel
+reduce los colores a unos pocos niveles planos
+un aspecto gráfico, de serigrafía
+[de]
+Posterisieren
+plakatartige flache Farbstufen
+Farben auf wenige flache Stufen reduzieren
+ein grafischer Siebdruck-Look
+[fr]
+postérisation
+aplats de couleur façon affiche
+réduis les couleurs à quelques niveaux plats
+un rendu graphique de sérigraphie

@@ -1,0 +1,26 @@
+# What a person would say for this look, a phrase a line. The lines before the first [xx] are English; [ru], [es], [de], [fr] start the phrases of another language (any two letters will do).
+# The first phrase of each language is its short name (the texts that blend two presets use it). Say what the look is, not what the numbers are.
+golden hour light
+soft golden light
+warm sunlit colours with a little extra glow
+the glow of late afternoon
+[ru]
+свет золотого часа
+мягкий золотистый свет
+тёплые солнечные цвета с лёгким сиянием
+сияние позднего дня
+[es]
+luz de la hora dorada
+luz dorada y suave
+colores cálidos de sol con un poco de brillo extra
+el resplandor de la tarde
+[de]
+Licht der goldenen Stunde
+weiches goldenes Licht
+warme, sonnige Farben mit etwas zusätzlichem Glanz
+das Leuchten des späten Nachmittags
+[fr]
+lumière de l'heure dorée
+douce lumière dorée
+couleurs chaudes baignées de soleil avec un peu d'éclat en plus
+l'éclat de la fin d'après-midi

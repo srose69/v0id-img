@@ -1,8 +1,11 @@
 """An editing session of v0id-img: a model with its codec and C-RADIO loaded once, and pictures edited by it one after another. edit_img.py (one picture),
 chat.py (a conversation of edits) and serve.py (a server, with a page in the browser) are the three ways to talk to it."""
 import io
+import os
 import threading
 
+os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')       # a pass over a picture makes and frees state-sized buffers of every size: segments that grow and shrink
+                                                                                   # keep the cache of PyTorch from fragmenting (a 2K picture of a large model fits a card that it filled to 100 MB)
 import numpy as np
 import torch
 from PIL import Image, ImageOps

@@ -46,7 +46,7 @@ class NgramBank(Balanced):
         super().__init__()
         self.cfg = bank
         self.sizes = head_sizes(bank)
-        self.rows = nn.Parameter(torch.randn(sum(self.sizes), bank.row_dim) * 0.02)
+        self.rows = nn.Parameter(torch.randn(sum(self.sizes), bank.row_dim))                       # unit rms, as the rows of any table of embeddings: what a block reads from the bank is at the scale of its input
         self.init_balance(sum(self.sizes), bank.bias_lr)
 
     def lookup(self, slots):

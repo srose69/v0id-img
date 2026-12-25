@@ -1,0 +1,26 @@
+# The look of the film Kodak Tri-X 400 (black and white film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into kodak_tri_x_400_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Kodak Tri-X 400
+Kodak Tri-X 400 film look
+shot on Kodak Tri-X 400
+make it look like Kodak Tri-X 400, a black and white film
+[ru]
+Kodak Tri-X 400
+плёнка Kodak Tri-X 400
+снято на Kodak Tri-X 400
+сделай как на Kodak Tri-X 400, чёрно-белая плёнка
+[es]
+Kodak Tri-X 400
+aspecto de película Kodak Tri-X 400
+fotografiado con Kodak Tri-X 400
+que parezca Kodak Tri-X 400, película en blanco y negro
+[de]
+Kodak Tri-X 400
+Kodak Tri-X 400-Filmlook
+aufgenommen auf Kodak Tri-X 400
+lass es wie Kodak Tri-X 400 aussehen, ein Schwarzweißfilm
+[fr]
+Kodak Tri-X 400
+look pellicule Kodak Tri-X 400
+photographié sur Kodak Tri-X 400
+donne l'aspect de Kodak Tri-X 400, une pellicule noir et blanc

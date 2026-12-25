@@ -1,0 +1,1 @@
+ffmpeg -y -v error -i {src} -vf "curves=preset=vintage,noise=alls=10:allf=t:all_seed=3" {dst}

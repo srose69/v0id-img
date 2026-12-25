@@ -1,5 +1,6 @@
 """v0id-img: the denoiser of the editor. ``encode_prompt`` builds the prefix once per sample, ``forward`` runs the trunk on the noisy
 tokens of the target together with the source and returns the velocity of every outer iteration."""
+import contextlib
 import math
 from dataclasses import dataclass
 from typing import Any, List, Optional
@@ -15,8 +16,8 @@ from .layers import RMSNorm
 from .attention import TextAttention
 from .bank import NgramBank
 from .ple import PerLayerEmbeddingBank
-from .block import ImgBlock, LOOP0, Modulator, n_sets
-from .common import modulate, sinusoid, weak_
+from .block import ImgBlock, LOOP0, SH, Modulator, n_sets
+from .common import exit_, modulate, rms, sinusoid, weak_
 from .experts import SwiGLUExpert
 from .residual import Readout, TrunkPLE, expand, make_read, make_residual
 from .rope import axial_cos_sin, grid_positions
@@ -43,15 +44,42 @@ class TextBlock(nn.Module):
         return x if self.ple_read is None else x + self.ple_read(x, per_layer_input)
 
 
+LEGACY_ZERO = ('command_in.weight', 'command_shared.weight', 'command_res.weight')     # weights that a model made before they existed lacks: zero is what such a model computes
+
+
+TEXT_PART = ('embedding', 'up', 'text_layers', 'text_ple', 'text_readout', 'text_norm', 'stat_proj')        # what ``encode_prompt`` reads and the passes of the trunk do not
+TEXT_STD = 0.02                             # the weights of a layer of the text part
+STAT_NORM = 13.2                            # the norm of the vector s(x) of the statistics of a photograph (the mean over 12 of them: 13.2 of 3815 numbers), so that W_S with std 1 / STAT_NORM makes unit rms
+COMMAND_SHIFT = 0.1                        # the shift of the input of a shared expert that the command makes at the start, in rms: a tenth of the (unit rms) input; not the weak 0.02 of the exits, which no path of the command has to be
+
+
+LEGACY_DROP = ('.attn.k_pad',)              # weights of a stored state that the model has not any more (the learned key of a PAD position: PAD is masked)
+
+
+def without_legacy(state):
+    """The state with the weights of ``LEGACY_DROP`` left out."""
+    return {key: value for key, value in state.items() if not key.endswith(LEGACY_DROP)}
+
+
+def zero_legacy(model, missing):
+    """The keys a stored state lacked -> the ones that are not legacy; the weights of those that are get zero (the model adds nothing of them, as the one that was stored did not)."""
+    params = dict(model.named_parameters())
+    for key in missing:
+        if key in LEGACY_ZERO and key in params:
+            params[key].data.zero_()
+    return [key for key in missing if key not in LEGACY_ZERO]
+
+
 @dataclass
 class Prefix:
     """P = [T; S] of one batch. T [B, L, d] (text part, then the block of statistics), S [B, K, d] or None, pad [B, L + K] bool
-    (True at the PAD positions of the text part), kv: {block index: (K, V)} of the prefix, filled once."""
+    (True at the PAD positions of the text part), kv: {block index: (K, V)} of the prefix, filled once, command [B, d]: the command as one vector (``V0IDImg.command_vector``)."""
     T: Any
     S: Optional[Any]
     P: Any
     pad: Any
     kv: Optional[dict] = None
+    command: Optional[Any] = None
 
 
 @dataclass
@@ -80,6 +108,10 @@ class _Pass:
         self.ple = ple or {}                        # block index -> the per-layer input [B, N, ple_dim] of the block
         self.kv_shared = {}                         # block index -> the (k, v, sink_k) a block exports to the blocks that read from it
         self.mod_all = model.modulator(temb_ro)
+        if prefix.command is not None:                                  # the command shifts the input of the shared expert of every block: it runs before the router, so the experts of the loop see the command in the state
+            extra = torch.zeros_like(self.mod_all)
+            extra[:, SH, 0] = model.command_shared(prefix.command.to(extra.dtype))
+            self.mod_all = self.mod_all + extra
         self.cos, self.sin = axial_cos_sin(model.cfg.rope.axes_dims, model.cfg.rope.theta, grid_positions(*grid, device=device))
         self._loop_temb, self._loop_mod, self._loop_rot, self._memory = {}, {}, {}, memory
 
@@ -142,7 +174,7 @@ class V0IDImg(nn.Module):
         d, p = cfg.dim, cfg.prompt
         self.max_loops = cfg.max_inner_train
         self.checkpoint_blocks = False
-        self._fast = self._kernels = None
+        self._fast = self._kernels = self._text = None
         # prompt
         self.embedding = nn.Embedding(cfg.vocab_size, cfg.embedding_dim)
         self.up = nn.Linear(cfg.embedding_dim, d, bias=False)
@@ -165,6 +197,12 @@ class V0IDImg(nn.Module):
             self.radio_in = None
         # time and iterations
         self.time_in, self.time_out = nn.Linear(256, d), nn.Linear(d, d)
+        self.command_in = nn.Linear(d, d, bias=False)                                       # the command as one more term of the time embedding: what all the sublayers are modulated by
+        exit_(self.command_in.weight, cfg.init.weak_std)
+        self.command_res = nn.Linear(d, d, bias=False)                                      # the command as a term of the initial state of the trunk, next to the source and the features
+        exit_(self.command_res.weight, cfg.init.weak_std)
+        self.command_shared = nn.Linear(d, d, bias=False)                                   # the command as a shift of the input of the shared expert of every block (in the modulation set of that sublayer)
+        weak_(self.command_shared.weight, COMMAND_SHIFT)
         self.e_out = nn.Parameter(index_features(cfg.loops.train, d, 100.0))                 # the round of the outer loop and the iteration of the inner one: features of their
         self.e_in = nn.Parameter(index_features(self.max_loops, d, 10000.0))                 # numbers at the scale of the time itself, learned from there
         if d % 2:
@@ -183,19 +221,34 @@ class V0IDImg(nn.Module):
         # head: AdaLN_cont and proj_out
         self.head_mod = nn.Linear(d, 2 * d)
         self.proj_out = nn.Linear(d, channels)
-        weak_(self.proj_out.weight, cfg.init.weak_std)
+        weak_(self.proj_out.weight, cfg.init.weak_std)                                             # the head alone stays weak: a head at 0.02 costs the loss of the first 40 steps (1.40 against 1.23), and what it scales (the gradient of the body) Adam divides out
         nn.init.zeros_(self.proj_out.bias)
         # auxiliary heads of the losses
         stat_in = d * (int(p.stats.tokens) + int(p.stats.continuous > 0))
         self.stat_head = nn.Sequential(nn.Linear(stat_in, d), nn.SiLU(), nn.Linear(d, SOFT_STATS_DIM)) if stat_in else None
         self.signature_dim = sum(b.loops.train * b.ffn.experts for b in cfg.blocks)
         self.align_head = nn.Sequential(nn.Linear(self.signature_dim, d), nn.SiLU(), nn.Linear(d, d))
-        nn.init.normal_(self.embedding.weight, std=0.02)
+        self.init_text()
         if self.text_ple is not None:
             nn.init.normal_(self.text_ple.token_table.weight, std=0.02)
         self.init_bin_embeddings()
 
     # ------------------------------------------------------------------------------------------------------------------ prompt
+    @torch.no_grad()
+    def init_text(self):
+        """The text part as a transformer is initialised, on one scale: a word is a unit-rms vector (the rows of the bins of the statistics, ``init_bin_embeddings``, are at 0.7), W_up keeps it there, the
+        weights of a layer are N(0, 0.02) and those that write into the stream (the output of the attention and of the mlp) are divided by sqrt(2 layers), as in GPT and LLaMA, so that a layer adds a small
+        share of the stream and the identity of a token is not drowned by the first one; W_S makes the continuous tokens of the statistics at unit rms, the scale of the prefix T."""
+        nn.init.normal_(self.embedding.weight, std=1.0)
+        nn.init.normal_(self.up.weight, std=self.cfg.embedding_dim ** -0.5)
+        out_std = TEXT_STD / math.sqrt(2 * len(self.text_layers))
+        for layer in self.text_layers:
+            for linear in (layer.attn.q_proj, layer.attn.k_proj, layer.attn.v_proj, layer.mlp.gate_proj, layer.mlp.up_proj):
+                nn.init.normal_(linear.weight, std=TEXT_STD)
+            for linear in (layer.attn.o_proj, layer.mlp.down_proj):
+                nn.init.normal_(linear.weight, std=out_std)
+        if self.stat_proj is not None:
+            nn.init.normal_(self.stat_proj.weight, std=1.0 / STAT_NORM)
     @torch.no_grad()
     def init_bin_embeddings(self):
         """Emb[bin_k] = R sinusoid_16(k / 31): neighbouring levels start close."""
@@ -206,8 +259,33 @@ class V0IDImg(nn.Module):
         feats = torch.cat([torch.sin(u[:, None] * freqs), torch.cos(u[:, None] * freqs)], -1)
         self.embedding.weight[C.BIN_FIRST:C.BIN_FIRST + C.IMG_BINS] = (feats @ proj.T).to(self.embedding.weight)
 
+    def park_text(self):
+        """The text part (the tables of the words, the text layers, the projection of the statistics: about a third of the weights of a 2.7B model) is needed once per edit, by
+        ``encode_prompt``, and not by the passes of the trunk: its weights wait in pinned RAM and are on the card only for the length of that call (``training.imgswap.Parked``)."""
+        from training.imgswap import Parked
+        parts = [getattr(self, name) for name in TEXT_PART if getattr(self, name) is not None]
+        self._text = Parked(nn.ModuleList(parts))
+        torch.cuda.empty_cache()                                                      # what the card let go is the kernels' to take: their buffers are not PyTorch's
+        return self
+
+    def unpark_text(self):
+        """The text part back on the card for good (training, or another device)."""
+        if self._text is not None:
+            device = self.noisy_in.weight.device
+            for tensor in self._text.tensors:
+                tensor.data = tensor.data.to(device)
+            self._text = None
+        return self
+
     def encode_prompt(self, ids, stat_vec=None, cache_kv=False):
-        """ids [B, L] int64, stat_vec [B, 3815] (s(x)) -> Prefix. Everything here is independent of sigma and of the noisy tokens."""
+        """ids [B, L] int64, stat_vec [B, 3815] (s(x)) -> Prefix. Everything here is independent of sigma and of the noisy tokens. With gradients the text part is on the card for good: its weights
+        are in the graph that the backward walks."""
+        if self._text is not None and torch.is_grad_enabled():
+            self.unpark_text()
+        with self._text.on(ids.device) if self._text is not None else contextlib.nullcontext():
+            return self._encode_prompt(ids, stat_vec, cache_kv)
+
+    def _encode_prompt(self, ids, stat_vec, cache_kv):
         p = self.cfg.prompt
         original = self.up(self.embedding(ids))
         payloads = self.text_ple(original, ids).unbind(-2) if self.text_ple is not None else [None] * len(self.text_layers)
@@ -223,10 +301,20 @@ class V0IDImg(nn.Module):
         P = T if S is None else torch.cat([T, S], 1)
         pad = torch.zeros(P.shape[:2], dtype=torch.bool, device=ids.device)
         pad[:, :p.text_len] = ids[:, :p.text_len] == C.PAD
-        prefix = Prefix(T, S, P, pad)
+        prefix = Prefix(T, S, P, pad, command=self.command_vector(T, ids))
         if cache_kv:
             prefix.kv = {b.index: b.attn.prefix_kv(P, pad) for b in self.blocks if b.attn is not None and not b.attn.shares_kv}
         return prefix
+
+    def command_vector(self, T, ids):
+        """The command as one vector [B, d]: the mean of T over the text from the first field marker to <|im_end|> (the positions of the alignment loss), at unit rms. The same for every step of the
+        sampler, made once with the prefix."""
+        length = self.cfg.prompt.text_len
+        end = (ids[:, :length] == C.IM_END).int().argmax(1)
+        at = torch.arange(length, device=ids.device)[None]
+        mask = ((at >= 1) & (at <= end[:, None])).to(T.dtype)[..., None]
+        pooled = (T[:, :length] * mask).sum(1) / mask.sum(1).clamp_min(1.0)
+        return rms(pooled, self.cfg.norm_eps)
 
     def pooled_text(self, prefix, valid):
         """mean_pool(T[valid]) [B, d]: valid [B, L] bool over the text part."""
@@ -288,9 +376,13 @@ class V0IDImg(nn.Module):
             if radio is None:
                 raise ValueError('the config has radio: pass the features f_x')
             y = y + self.radio_in(radio)
+        if prefix.command is not None:                                                          # the command is in the residual of the trunk from the start: y_0 = E_n + E_s + W_r f + W_t c
+            y = y + self.command_res(prefix.command.to(y.dtype))[:, None, :]
         ple = {block: payload for block, payload in zip(self.ple_slot, self.trunk_ple(y).unbind(-2))} if self.trunk_ple is not None else {}
         y = expand(self.cfg, y)
         temb = self.time_embedding(sigma)
+        if prefix.command is not None:
+            temb = temb + self.command_in(prefix.command.to(temb.dtype))                    # the time embedding of every sublayer, of the SSM, of the memory queries and of the head carries the command
         rounds = outer or (self.cfg.loops.train if self.training else self.cfg.loops.infer)
         if all_heads is None:
             all_heads = self.training and self.cfg.deep_supervision
@@ -332,15 +424,19 @@ class V0IDImg(nn.Module):
         from . import fused
         from .fast import FastPath
         from .kernels import Kernels
+        if not inference:
+            self.unpark_text()
         self._kernels = Kernels(self.noisy_in.weight.device, self.cfg)
         for block in self.blocks:
             fused.check(block, self._kernels)
         self._fast = FastPath(self, self._kernels) if inference else None
+        if inference and self._text is None and self.noisy_in.weight.device.type == 'cuda':
+            self.park_text()                                                          # an inference model keeps the text part in RAM between two edits
         return self
 
     def disable_kernels(self):
         self._fast = self._kernels = None
-        return self
+        return self.unpark_text()
 
     # ------------------------------------------------------------------------------------------------------------------ training
     def set_checkpointing(self, on):

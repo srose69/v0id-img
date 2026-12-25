@@ -1,0 +1,26 @@
+# The same look as soft_glow_lab, made by darktable with the style soft_glow_darktable.xmp (modules of darktable 4.6 with their parameters). Put this folder next to presets/ to build a dataset that has both.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+soft glow
+dreamy low-contrast glow
+brighter and gentler, with the contrast turned down
+a hazy, soft-focus feel
+[ru]
+мягкое сияние
+мечтательное свечение с низким контрастом
+светлее и мягче, контраст убавить
+дымчатое ощущение мягкого фокуса
+[es]
+resplandor suave
+brillo de ensueño con poco contraste
+más claro y suave, con el contraste reducido
+una sensación nebulosa de enfoque suave
+[de]
+weiches Leuchten
+verträumtes, kontrastarmes Glühen
+heller und sanfter, mit weniger Kontrast
+ein dunstiges Soft-Focus-Gefühl
+[fr]
+lueur douce
+halo rêveur peu contrasté
+plus clair et plus doux, avec un contraste réduit
+une impression vaporeuse de flou artistique

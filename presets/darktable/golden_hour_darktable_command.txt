@@ -1,0 +1,2 @@
+darktable-cli {src} presets/darktable/golden_hour_darktable.xmp {dst} --core --configdir {tmp}/dt --library :memory:
+timeout: 180

@@ -1,0 +1,1 @@
+python3 -c 'import sys; from PIL import Image, ImageOps; ImageOps.colorize(ImageOps.grayscale(Image.open(sys.argv[1])), "#1b1b4a", "#f4a261").save(sys.argv[2])' {src} {dst}

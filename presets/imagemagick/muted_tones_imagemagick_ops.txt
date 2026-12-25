@@ -1,0 +1,3 @@
+# The operations of the look; the command is made from them.
+saturation -0.5
+contrast 0.05

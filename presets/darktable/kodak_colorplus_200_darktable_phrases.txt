@@ -1,0 +1,26 @@
+# The look of the film Kodak ColorPlus 200 (colour negative film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into kodak_colorplus_200_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Kodak ColorPlus 200
+Kodak ColorPlus 200 film look
+shot on Kodak ColorPlus 200
+make it look like Kodak ColorPlus 200, a colour negative film
+[ru]
+Kodak ColorPlus 200
+плёнка Kodak ColorPlus 200
+снято на Kodak ColorPlus 200
+сделай как на Kodak ColorPlus 200, цветная негативная плёнка
+[es]
+Kodak ColorPlus 200
+aspecto de película Kodak ColorPlus 200
+fotografiado con Kodak ColorPlus 200
+que parezca Kodak ColorPlus 200, película negativa en color
+[de]
+Kodak ColorPlus 200
+Kodak ColorPlus 200-Filmlook
+aufgenommen auf Kodak ColorPlus 200
+lass es wie Kodak ColorPlus 200 aussehen, ein Farbnegativfilm
+[fr]
+Kodak ColorPlus 200
+look pellicule Kodak ColorPlus 200
+photographié sur Kodak ColorPlus 200
+donne l'aspect de Kodak ColorPlus 200, une pellicule négative couleur

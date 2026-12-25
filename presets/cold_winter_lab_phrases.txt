@@ -1,0 +1,26 @@
+# What a person would say for this look, a phrase a line. The lines before the first [xx] are English; [ru], [es], [de], [fr] start the phrases of another language (any two letters will do).
+# The first phrase of each language is its short name (the texts that blend two presets use it). Say what the look is, not what the numbers are.
+cold winter look
+icy blue winter tones
+make it feel frosty: cooler, a little paler
+a crisp, cold winter morning
+[ru]
+холодная зима
+ледяные синие зимние тона
+сделай морозным: холоднее и чуть бледнее
+свежее холодное зимнее утро
+[es]
+aspecto de invierno frío
+tonos azules helados de invierno
+que se sienta gélido: más frío y un poco más pálido
+una mañana de invierno fría y nítida
+[de]
+kalter Winter-Look
+eisige blaue Wintertöne
+lass es frostig wirken: kühler und etwas blasser
+ein klarer, kalter Wintermorgen
+[fr]
+look d'hiver froid
+tons bleus glacés d'hiver
+donne une impression de givre : plus froid et un peu plus pâle
+un matin d'hiver vif et glacial

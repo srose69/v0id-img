@@ -1,0 +1,26 @@
+# The same look as retro_70s_lab, made by ffmpeg. Put this folder next to presets/ to build a dataset that has both.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+seventies retro
+70s warm faded print look
+warm, grainy and washed-out like a photo from the seventies
+a nostalgic retro feel
+[ru]
+ретро семидесятых
+тёплый выцветший снимок в духе 70-х
+тёплый, зернистый и блёклый, как фото семидесятых
+ностальгическое ретро-ощущение
+[es]
+retro de los setenta
+aspecto cálido y desvaído de copia de los 70
+cálido, granulado y lavado como una foto de los setenta
+una sensación retro y nostálgica
+[de]
+Siebziger-Retro
+warmer, verblasster Abzug der 70er
+warm, körnig und ausgewaschen wie ein Foto aus den Siebzigern
+ein nostalgisches Retro-Gefühl
+[fr]
+rétro années soixante-dix
+look chaud et délavé d'un tirage des années 70
+chaud, granuleux et délavé comme une photo des seventies
+une ambiance rétro et nostalgique

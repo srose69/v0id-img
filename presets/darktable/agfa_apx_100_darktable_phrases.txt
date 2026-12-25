@@ -1,0 +1,26 @@
+# The look of the film AGFA APX 100 (black and white film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into agfa_apx_100_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+AGFA APX 100
+AGFA APX 100 film look
+shot on AGFA APX 100
+make it look like AGFA APX 100, a black and white film
+[ru]
+AGFA APX 100
+плёнка AGFA APX 100
+снято на AGFA APX 100
+сделай как на AGFA APX 100, чёрно-белая плёнка
+[es]
+AGFA APX 100
+aspecto de película AGFA APX 100
+fotografiado con AGFA APX 100
+que parezca AGFA APX 100, película en blanco y negro
+[de]
+AGFA APX 100
+AGFA APX 100-Filmlook
+aufgenommen auf AGFA APX 100
+lass es wie AGFA APX 100 aussehen, ein Schwarzweißfilm
+[fr]
+AGFA APX 100
+look pellicule AGFA APX 100
+photographié sur AGFA APX 100
+donne l'aspect de AGFA APX 100, une pellicule noir et blanc

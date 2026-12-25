@@ -106,8 +106,8 @@ def build(name, seed=0):
     torch.manual_seed(seed)
     model = build_model(cfg)
     with torch.no_grad():                                                   # the weak start is nearly the identity: make every new part act
-        for p in model.parameters():
-            if p.dim() > 1:
+        for name, p in model.named_parameters():
+            if p.dim() > 1 and 'bank' not in name:                          # the rows of the banks start at unit rms already
                 p.mul_(2.0)
         for block in model.blocks:
             block.delta[:, 2].normal_(0, 0.5)
@@ -208,11 +208,12 @@ def test_the_inference_kernels_read_the_visual_bank_in_half():
     batch = {k: v.to(CUDA) for k, v in make_batch(cfg).items()}
     with torch.no_grad():
         reference = forward(model, batch).velocities[-1][1]
-        model.half().enable_kernels()
         batch16 = dict(batch, noisy=batch['noisy'].half(), source=batch['source'].half(), radio=batch['radio'].half())
+        floor = (forward(copy.deepcopy(model).half(), batch16).velocities[-1][1].float() - reference).abs().mean() / reference.abs().mean()     # half precision of PyTorch itself
+        model.half().enable_kernels()
         out = forward(model, batch16).velocities[-1][1]
     assert len(model._kernels.lib.entries[('body', 'f16')][1]) == 2 and model._kernels.lib.misses == {}
-    assert torch.isfinite(out).all() and (out.float() - reference).abs().mean() / reference.abs().mean() < 0.05
+    assert torch.isfinite(out).all() and (out.float() - reference).abs().mean() / reference.abs().mean() < 1.5 * floor + 0.02
 
 
 @needs_cuda
@@ -235,7 +236,7 @@ def test_the_visual_bank_of_the_kernels_is_read_by_slot_and_no_matrix_of_the_row
 def test_a_block_with_kv_from_has_only_queries_and_reads_the_kv_of_the_source():
     model, cfg = build('kv_from', seed=1)
     reader = model.blocks[1].attn
-    assert reader.shares_kv and not any(hasattr(reader, name) for name in ('k_proj', 'v_proj', 'norm_k', 'k_sink', 'k_pad'))
+    assert reader.shares_kv and not any(hasattr(reader, name) for name in ('k_proj', 'v_proj', 'norm_k', 'k_sink'))
     seen = {}
     model.blocks[0].attn.register_forward_hook(lambda module, args, out: seen.__setitem__('exported', out[1]))
     reader.register_forward_pre_hook(lambda module, args: seen.__setitem__('read', args[4]))

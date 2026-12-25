@@ -26,7 +26,7 @@ import torch
 from tokenizers import Tokenizer
 
 from dynamik.nvfp4 import dequantize_nvfp4
-from model import build_model, config_from_dict, config_to_dict
+from model import build_model, config_to_dict, stored_config
 from model.experts import without_weights
 from .imgcodec import DEFAULT_RADIO, DEFAULT_VAE, check_source, is_hub_id
 
@@ -57,8 +57,9 @@ def quantized_parts(data, scales, amax, ue5m3, scale_max, cols):
             'q4_amax': amax.reshape(-1).float().contiguous(), 'q4_fmt': torch.tensor([int(ue5m3), int(scale_max)], dtype=torch.int32)}
 
 
-def pack_state(state, dtype):
-    """The state dict of a checkpoint -> the tensors of the bundle. dtype: fp32 | fp16 | nvfp4 (post-training quantization on CUDA)."""
+def pack_state(state, dtype, post=True):
+    """The state dict of a checkpoint -> the tensors of the bundle. dtype: fp32 | fp16 | nvfp4: the NVFP4 layers of a QAT checkpoint are kept as they are, and with ``post`` the dense weights
+    that could be NVFP4 are quantized after training too (CUDA); without it a QAT checkpoint is packed as it was trained, so that its bundle computes what it computed."""
     packed, quantized = {}, {}
     for name, tensor in state.items():
         prefix, _, leaf = name.rpartition('.')
@@ -74,7 +75,7 @@ def pack_state(state, dtype):
             packed[f'{prefix}.bits'] = torch.from_numpy(np.packbits((tensor.detach().cpu() >= 0).numpy(), axis=-1, bitorder='little'))
         else:
             packed[name] = tensor.detach().cpu().contiguous().clone()
-    if dtype == 'nvfp4':
+    if dtype == 'nvfp4' and post:
         import nvfp4effma
         for name in [n for n in packed if QUANTIZABLE.search(n) and packed[n].ndim == 2 and packed[n].shape[1] % 64 == 0]:
             q = nvfp4effma.quantize(packed.pop(name).float().cuda())
@@ -175,15 +176,17 @@ def write(checkpoint, path, dtype='auto', tokenizer_json=None, full=None, source
     networks were when the model was trained, recorded for a bundle that does not hold them."""
     if checkpoint.get('format') != CHECKPOINT_FORMAT:
         raise ValueError(f"not a v0id-img checkpoint (format {checkpoint.get('format')!r})")
-    cfg = config_from_dict(checkpoint['config'])
+    cfg = stored_config(checkpoint['config'])
     state = checkpoint['state']
     qat = any(key.endswith('nvfp4_data') for key in state)
+    post = not (qat and dtype == 'auto')                                                  # auto packs a QAT checkpoint as it was trained; ``--dtype nvfp4`` quantizes what is dense too
     dtype = ('nvfp4' if qat else 'fp32') if dtype == 'auto' else dtype
     tokenizer_json = tokenizer_json or checkpoint['tokenizer_json']
     if Tokenizer.from_str(tokenizer_json).get_vocab_size() != cfg.vocab_size:
         raise ValueError('the tokenizer does not match the vocabulary of the model')
     if not qat:
-        build_model(cfg, radio_dim=checkpoint.get('radio_dim')).load_state_dict(state, strict=True)        # the weights fit the declared config
+        from .imgrun import load_stored
+        load_stored(build_model(cfg, radio_dim=checkpoint.get('radio_dim')), state)                          # the weights fit the declared config
     meta = {'format': FORMAT, 'name': cfg.name, 'source_format': checkpoint['format'], 'stage': checkpoint.get('stage'), 'step': checkpoint.get('step'),
             'best_loss': checkpoint.get('best_loss'), 'dtype': dtype, 'radio_dim': checkpoint.get('radio_dim'), 'qat': qat,
             'crop': (checkpoint.get('train') or {}).get('crop')}
@@ -198,7 +201,7 @@ def write(checkpoint, path, dtype='auto', tokenizer_json=None, full=None, source
     if recorded:
         meta['sources'] = recorded
     weights = io.BytesIO()
-    torch.save({'format': FORMAT, 'state': pack_state(state, dtype)}, weights)
+    torch.save({'format': FORMAT, 'state': pack_state(state, dtype, post)}, weights)
     path = Path(path)
     temporary = path.with_suffix('.srs.tmp')
     with zipfile.ZipFile(temporary, 'w', zipfile.ZIP_STORED) as bundle:
@@ -265,11 +268,13 @@ def load(path, resident=False):
     keeps their parts (``fp4_parts``, read by model/fp4.py) and has no dense weight (an empty one), so the model runs only on the kernels of inference (model/fast.py,
     the NVFP4 GEMMs of NVFP4EffMA) and needs 4 bits per weight of them, not 32."""
     meta, config, packed, tokenizer_json = read(path)
-    cfg = config_from_dict(config)
+    cfg = stored_config(config)
     kept = {} if resident else None
     with (without_weights() if resident else contextlib.nullcontext()):               # a resident model never needs the dense weights of its experts: not even made
         model = build_model(cfg, radio_dim=meta.get('radio_dim'))
-    missing, unexpected = model.load_state_dict(dense_state(packed, kept), strict=False, assign=resident)
+    from model.model import without_legacy, zero_legacy
+    missing, unexpected = model.load_state_dict(without_legacy(dense_state(packed, kept)), strict=False, assign=resident)
+    missing = zero_legacy(model, list(missing))                                       # the weights of a form of the model that came later are zero in one that did not have them
     stray = [k for k in missing if k.rpartition('.')[2] not in DROPPED and k not in (kept or {})]
     if unexpected or stray:
         raise ValueError(f'{path}: the weights do not fit the config (missing {stray[:3]}, unexpected {list(unexpected)[:3]})')

@@ -1,0 +1,31 @@
+# What a person would say for this look, a phrase a line. The lines before the first [xx] are English; [ru], [es], [de], [fr] start the phrases of another language (any two letters will do).
+# The first phrase of each language is its short name (the texts that blend two presets use it). Say what the look is, not what the numbers are.
+cool matte tones
+cool matte look
+cooler tones with faded, lifted blacks
+a muted, bluish matte finish, slightly less saturated
+soft cold matte grade
+[ru]
+холодный матовый тон
+холодный матовый вид
+приглуши цвета, сделай холоднее, а чёрные матовыми
+матовая голубоватая обработка с пониженной насыщенностью
+мягкий холодный матовый стиль
+[es]
+tonos fríos mate
+aspecto mate frío
+tonos más fríos con negros desvanecidos y elevados
+acabado mate azulado y apagado, algo menos saturado
+gradación fría y suave de aspecto mate
+[de]
+kühle matte Töne
+kühler Matt-Look
+kältere Töne mit ausgeblichenen, angehobenen Schwarztönen
+gedämpfter, bläulicher Matt-Look mit etwas weniger Sättigung
+weiche, kalte Matt-Farbgebung
+[fr]
+tons froids mats
+look mat et froid
+tons plus froids avec des noirs délavés et relevés
+finition mate bleutée et sourde, un peu moins saturée
+étalonnage froid et doux d'aspect mat

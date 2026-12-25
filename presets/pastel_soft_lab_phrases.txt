@@ -1,0 +1,26 @@
+# What a person would say for this look, a phrase a line. The lines before the first [xx] are English; [ru], [es], [de], [fr] start the phrases of another language (any two letters will do).
+# The first phrase of each language is its short name (the texts that blend two presets use it). Say what the look is, not what the numbers are.
+soft pastel tones
+pastel and dreamy
+light, low-contrast colours with a gentle fade
+a soft, sweet, washed-out look
+[ru]
+мягкие пастельные тона
+пастельно и воздушно
+светлые цвета с низким контрастом и лёгким выцветанием
+нежный, чуть выцветший вид
+[es]
+tonos pastel suaves
+pastel y de ensueño
+colores claros de bajo contraste con un suave desvanecido
+un aspecto dulce, suave y lavado
+[de]
+sanfte Pastelltöne
+pastellig und verträumt
+helle, kontrastarme Farben mit leichtem Ausbleichen
+ein weicher, zarter, ausgewaschener Look
+[fr]
+tons pastel doux
+pastel et rêveur
+couleurs claires peu contrastées avec un léger délavage
+un rendu doux, tendre et délavé

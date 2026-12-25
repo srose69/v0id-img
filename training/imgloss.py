@@ -62,10 +62,22 @@ def soft_stats(rgb, max_pixels=16384):
     return out
 
 
-def flow_loss(velocities, target):
-    """sum_ro w_ro ||v_hat_ro - v*||^2 with w_ro = ro / sum ro over the outer iterations that have a head (mean over the elements)."""
+def flow_losses(velocities, target, weight=None):
+    """sum_ro w_ro ||v_hat_ro - v*||^2 with w_ro = ro / sum ro over the outer iterations that have a head (mean over the elements), and the same with the error of a token multiplied by
+    ``weight`` [B, N] (the weight of its anchors, training/imganchor.py). -> (the plain loss, the weighted one); both come from one error per token [B, N], so the weight costs a [B, N] map and
+    nothing the size of the latents. Without ``weight`` the two are one."""
     total = sum(ro for ro, _ in velocities)
-    return sum(ro / total * (v.float() - target.float()).square().mean() for ro, v in velocities)
+    plain = weighted = 0.0
+    for ro, v in velocities:
+        error = (v.float() - target.float()).square().mean(-1)
+        plain = plain + ro / total * error.mean()
+        if weight is not None:
+            weighted = weighted + ro / total * (error * weight).mean()
+    return plain, plain if weight is None else weighted
+
+
+def flow_loss(velocities, target):
+    return flow_losses(velocities, target)[0]
 
 
 def sigma_weight(sigma, cut):
@@ -73,9 +85,9 @@ def sigma_weight(sigma, cut):
     return (1 - sigma / cut).clamp(0.0, 1.0)
 
 
-def color_terms(image, target, weights):
-    """image, target [B, 3, H, W] in [0, 1] -> per-sample (lab L1, delta E, stats L1), already mean over the elements."""
-    lab_a, lab_b = srgb_to_lab(image), srgb_to_lab(target)
+def color_terms(image, target, weights, labs=None):
+    """image, target [B, 3, H, W] in [0, 1] -> per-sample (lab L1, delta E, stats L1), already mean over the elements. labs: their Lab, when the caller has made it."""
+    lab_a, lab_b = labs if labs is not None else (srgb_to_lab(image), srgb_to_lab(target))
     lab = (lab_a - lab_b).abs().mean((1, 2, 3)) / LAB_SCALE
     de = delta_e76(lab_a, lab_b)
     with torch.no_grad():
@@ -92,16 +104,36 @@ def crop_window(grid, tokens, generator=None):
     return r0, c0, rows, cols
 
 
+def anchor_weight(targets, grid, step, anchor):
+    """The weight of the flow loss on the tokens, 1 + lambda W [B, N], W the density of the anchors of the target picture on the token grid (training/imganchor.py); None when lambda is 0."""
+    if not anchor['weight']:
+        return None
+    from . import imganchor
+    return 1.0 + anchor['weight'] * imganchor.token_weights(targets, grid, step, anchor['per_token'])
+
+
 def compute_losses(model, codec, out, x_t, sigma, target, grid, prefix, pooled_command, y_image, y_stats, loss_cfg, generator=None,
                    checkpoint_decode=False):
     """All terms of the loss. y_image [B, 3, H, W] in [0, 1] (the target picture, the crop of the sample), y_stats [B, 82] = S(y).
-    -> total and a dict of floats for the log."""
-    color = loss_cfg['color']
-    parts = {'fm': flow_loss(out.velocities, target)}
-    total = loss_cfg['fm'] * parts['fm']
+    -> total and a dict of floats for the log. ``fm`` in the log is the plain flow loss, what the validation and the best checkpoint follow; with ``loss.anchor.weight`` the loss that is
+    trained is the one with the weight of the anchors on the tokens, and ``anchor`` is what that weight adds to it. ``loss.anchor.color`` and ``position`` are the terms that hold the anchors
+    of the target to the decoded window of the colour loss (training/imganchor.py ``window_terms``): ``anchor_color``, ``anchor_pos`` (the displacement) and ``anchor_level``."""
+    color, anchor = loss_cfg['color'], loss_cfg.get('anchor') or {}
+    on_window = bool(anchor.get('color') or anchor.get('position'))
+    targets = None
+    if anchor.get('weight') or on_window:
+        from . import imganchor
+        targets = imganchor.analyse(y_image, anchor['radius'], anchor['coverage'])
+    weight = anchor_weight(targets, grid, codec.pixels_per_token, anchor) if anchor.get('weight') else None
+    plain, weighted = flow_losses(out.velocities, target, weight)
+    parts = {'fm': plain}
+    total = loss_cfg['fm'] * weighted
+    if weight is not None:
+        parts['anchor'] = weighted.detach() - plain.detach()
     last = out.velocities[-1][1]
     omega = sigma_weight(sigma, color['sigma_cut'])
-    if (color['lab'] or color['de'] or color['stats']) and omega.max() > 0:
+    colour_on = bool(color['lab'] or color['de'] or color['stats'])
+    if (colour_on or on_window) and omega.max() > 0:
         active = (omega > 0).nonzero().flatten()                    # a sample whose weight is 0 adds nothing to the loss or to the gradients: it is not decoded
         r0, c0, rows, cols = crop_window(grid, color['crop_tokens'], generator)
         z_hat = one_step_estimate_tokens(x_t[active], sigma[active], last[active])
@@ -111,10 +143,18 @@ def compute_losses(model, codec, out, x_t, sigma, target, grid, prefix, pooled_c
         image = (image.float() * 0.5 + 0.5).clamp(0.0, 1.0)
         step = codec.pixels_per_token
         target_image = y_image[active][:, :, r0 * step:(r0 + rows) * step, c0 * step:(c0 + cols) * step]
-        lab, de, stats = color_terms(image, target_image, None)
-        per_sample = color['lab'] * lab + color['de'] * de + color['stats'] * stats
-        parts['color'] = (omega[active] * per_sample).sum() / len(omega)           # the mean over the whole batch, as if the others were decoded and weighed 0
-        total = total + parts['color']
+        labs = (srgb_to_lab(image), srgb_to_lab(target_image)) if on_window else None
+        if colour_on:
+            lab, de, stats = color_terms(image, target_image, None, labs)
+            per_sample = color['lab'] * lab + color['de'] * de + color['stats'] * stats
+            parts['color'] = (omega[active] * per_sample).sum() / len(omega)           # the mean over the whole batch, as if the others were decoded and weighed 0
+            total = total + parts['color']
+        if on_window:
+            held, displaced, level = imganchor.window_terms(image, labs[0], labs[1], targets.of(active), (r0 * step, c0 * step), step, anchor['per_token'], anchor['tolerance'], LAB_SCALE,
+                                                           bool(anchor['color']), bool(anchor['position']), target_window=target_image)
+            for name, value, coefficient in (('anchor_color', held, anchor['color']), ('anchor_pos', displaced, anchor['position']), ('anchor_level', level, anchor['position'])):
+                parts[name] = (omega[active] * value).sum() / len(omega)
+                total = total + coefficient * parts[name]
     if loss_cfg['stat_head'] and model.stat_head is not None:
         parts['stat'] = (model.predict_stats(prefix).float() - y_stats.float()).abs().mean()
         total = total + loss_cfg['stat_head'] * parts['stat']

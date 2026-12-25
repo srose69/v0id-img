@@ -1,14 +1,20 @@
 """The teacher of v0id-img: programs of photo processing, their texts (the command, the negation, the notes) and their exact execution.
 
 A program is a preset (or two blended), optional extra operations, a strength and a set of excluded components. It is executed on a float
-sRGB image in Lab (``engine = 'lab'``, deterministic, nothing is quantized between the steps) and the pair (x, y) is written losslessly
-by ``write_pair``. The same operations of the subset that ImageMagick has can be executed by ``convert`` (``imagemagick_command``).
+sRGB image in Lab (deterministic, nothing is quantized between the steps).
+
+A preset is made by a backend: ``lab`` (the exact operations of this file), or a program outside of it (``imagemagick``, ``ffmpeg``, ``gmic``, ``darktable``, ``script``) that is given
+the picture and writes the result. What a person says for a preset is in a file ``<preset>_<backend>_phrases.txt`` (one phrase a line); a preset that is not made of the operations of
+this file has its command in ``<preset>_<backend>_command.txt``. A preset is known by the hash of what makes the picture (its name, backend, operations and command): a program names its
+presets by those hashes, and a dataset keeps their definitions (``training/imgdataset.py``).
 
 Components (what a negation protects): ``brightness`` (every change of L), ``color`` (every change of a and b), ``vignette``, ``grain``,
 ``sharpness``. A program is rendered into the fields of the prompt: ``edit`` (the command), ``not`` (the negation) and ``note`` (the strength).
 """
+import hashlib
 import json
 import math
+import re
 import shutil
 import subprocess
 from dataclasses import asdict, dataclass, field
@@ -135,24 +141,11 @@ OPS = {
     'grain': (_grain, 'grain', 'amount', (0.2, 1.0)), 'sharpen': (_sharpen, 'sharpness', 'amount', (0.3, 1.0)),
 }
 
-PRESETS = {
-    'warm_sunset': [('warmth', 0.6), ('saturation', 0.15), ('contrast', 0.1), ('vignette', 0.2)],
-    'cool_matte': [('warmth', -0.5), ('fade', 0.3), ('saturation', -0.1)],
-    'teal_orange': [('split_tone', 0.8), ('contrast', 0.2), ('saturation', 0.1)],
-    'bw_contrast': [('saturation', -1.0), ('contrast', 0.4)],
-    'vivid': [('saturation', 0.4), ('contrast', 0.2)],
-    'film_fade': [('fade', 0.4), ('grain', 0.5), ('warmth', 0.15)],
-    'dramatic': [('contrast', 0.5), ('vignette', 0.5), ('saturation', -0.1), ('sharpen', 0.6)],
-    'bright_airy': [('exposure', 0.5), ('fade', 0.15), ('saturation', -0.05)],
-}
-BUILTIN_PRESETS = frozenset(PRESETS)
-COMMANDS = {}                      # name -> the command line of a preset that is a program outside of this file (``register_commands``)
-
-
-def run_command(item, image):
-    """image: float [H, W, 3] sRGB -> what the command makes of it. ``item``: ``{'command': ..., 'timeout': seconds}``. The command is a template with ``{src}`` and ``{dst}``, the
+def run_command(preset, image):
+    """image: float [H, W, 3] sRGB -> what the command of ``preset`` makes of it. The command is a template with ``{src}`` and ``{dst}``, the
     paths of the picture (8-bit PNG) and of the result, which the command writes in any format that Pillow reads, and ``{tmp}``, an empty folder that is its own for this call (for a
-    tool that wants a folder for its settings, as darktable-cli does). It is split like a shell line and run without a shell; a call that outlasts the timeout is an error."""
+    tool that wants a folder for its settings, as darktable-cli does). It is split like a shell line and run without a shell, in the folder of the repository (a path of a file of the repository, as
+    ``presets/darktable/x.xmp``, is written relative to it); a call that outlasts the timeout is an error."""
     import shlex
     import tempfile
     from PIL import Image
@@ -160,11 +153,11 @@ def run_command(item, image):
         src, dst, tmp = Path(folder) / 'src.png', Path(folder) / 'dst.png', Path(folder) / 'tmp'
         tmp.mkdir()
         Image.fromarray(np.rint(np.clip(image, 0, 1) * 255).astype(np.uint8)).save(src)
-        args = shlex.split(item['command'].format(src=shlex.quote(str(src)), dst=shlex.quote(str(dst)), tmp=shlex.quote(str(tmp))))
+        args = shlex.split(preset.command.format(src=shlex.quote(str(src)), dst=shlex.quote(str(dst)), tmp=shlex.quote(str(tmp))))
         try:
-            subprocess.run(args, check=True, capture_output=True, timeout=item.get('timeout', 120))
+            subprocess.run(args, check=True, capture_output=True, timeout=preset.timeout, cwd=DEFAULT_PRESETS.parent)
         except subprocess.TimeoutExpired:
-            raise RuntimeError(f'the command of a preset took more than {item.get("timeout", 120)} s (the key "timeout" of the preset): {" ".join(args)}') from None
+            raise RuntimeError(f'the command of preset {preset.name!r} took more than {preset.timeout} s (a line "timeout: N" of its command file): {" ".join(args)}') from None
         except FileNotFoundError:
             raise RuntimeError(f'the command of a preset is not installed: {args[0]!r}') from None
         except subprocess.CalledProcessError as error:
@@ -218,13 +211,12 @@ class Program:
 
 
 def _steps(program, preset):
-    return [Op(n, v) for n, v in PRESETS[preset]]
+    """The operations of a preset (a name or an id): what a protected component is taken out of; none for a preset of your own."""
+    return [Op(n, v) for n, v in preset_of(preset).ops]
 
 
-def execute(program, image, engine='lab'):
+def execute(program, image):
     """image: float [H, W, 3] sRGB in [0, 1] -> the processed image (same shape, float in [0, 1])."""
-    if engine != 'lab':
-        raise ValueError(f'engine {engine!r}: the exact teacher is "lab"; ImageMagick commands come from imagemagick_command')
     for name in program.exclude:
         if name not in COMPONENTS:
             raise ValueError(f'unknown component {name!r}; choose from {COMPONENTS}')
@@ -233,11 +225,12 @@ def execute(program, image, engine='lab'):
     def run(presets):
         lab = source.copy()
         rng = np.random.default_rng(program.seed)
-        for preset in presets:
-            if preset in COMMANDS:             # a preset that is a command: what it makes of the picture so far
-                lab = srgb_to_lab(np.clip(run_command(COMMANDS[preset], lab_to_srgb(lab)), 0.0, 1.0))
+        for ref in presets:
+            preset = preset_of(ref)
+            if preset.command:                 # a preset made by a program outside of this file: what it makes of the picture so far
+                lab = srgb_to_lab(np.clip(run_command(preset, lab_to_srgb(lab)), 0.0, 1.0))
                 continue
-            for op in _steps(program, preset):
+            for op in _steps(program, ref):
                 if op.component not in program.exclude:                        # a protected vignette, grain or sharpness is not applied at all
                     OPS[op.name][0](lab, op.params(), rng)
         for op in program.ops:
@@ -273,99 +266,236 @@ _RU = {'preset': 'примени {name}', 'then': 'затем', 'blend': 'сме
        'color_toward': 'подтяни к {hex} на {v:.2f}', 'vignette': 'виньетка {v:.2f}', 'grain': 'зерно {v:.2f}', 'sharpen': 'резкость {v:.2f}',
        'not': {'brightness': 'не менять яркость', 'color': 'не менять цвета', 'vignette': 'без виньетки', 'grain': 'без зерна', 'sharpness': 'не добавлять резкость'},
        'strength': 'сила {p}%'}
-LANGS = {'en': _EN, 'ru': _RU}
+LANGS = {'en': _EN, 'ru': _RU}           # the languages of the grammar of a program (operations, negation, strength); a preset may have phrases in any other language (a section of its file)
 
-# What a person would say for a preset, written from its operations and not from its pictures: three phrasings in English and two in Russian, and a short name of the look
-# for the texts that combine presets. A text says what the look is, not what the numbers are (the numbers are in the program).
-PRESET_TEXTS = {
-    'warm_sunset': {          # warmth +0.6, a little saturation and contrast, a light vignette
-        'en': ['warm golden sunset look', 'make it glow like the golden hour, richer colours and softly darkened corners', 'warmer evening light, slightly punchier, with a gentle vignette'],
-        'ru': ['тёплый закатный вид', 'золотой час: теплее, чуть сочнее, мягкие тёмные края'],
-        'short': {'en': 'warm sunset glow', 'ru': 'тёплый закат'}},
-    'cool_matte': {           # cooler, lifted blacks, a little less saturated
-        'en': ['cool matte look', 'cooler tones with faded, lifted blacks', 'a muted, bluish matte finish, slightly less saturated'],
-        'ru': ['холодный матовый вид', 'приглуши цвета, сделай холоднее, а чёрные матовыми'],
-        'short': {'en': 'cool matte tones', 'ru': 'холодный матовый тон'}},
-    'teal_orange': {          # warm highlights and cool shadows, more contrast, a little more saturation
-        'en': ['cinematic teal and orange', 'warm highlights and cool teal shadows, a bit more contrast', 'movie colour grade: orange lights, teal darks'],
-        'ru': ['кинематографичный бирюзово-оранжевый', 'тёплые света и холодные тени, чуть контрастнее'],
-        'short': {'en': 'teal and orange grade', 'ru': 'бирюзово-оранжевая гамма'}},
-    'bw_contrast': {          # no colour at all, strong contrast
-        'en': ['contrasty black and white', 'turn it into a punchy monochrome', 'black and white with strong contrast'],
-        'ru': ['контрастное чёрно-белое', 'сделай чёрно-белым, с сильным контрастом'],
-        'short': {'en': 'contrasty black and white', 'ru': 'контрастное чёрно-белое'}},
-    'vivid': {                # more saturation and contrast
-        'en': ['vivid colours', 'make it pop: richer colours and more contrast', 'punchy and saturated'],
-        'ru': ['яркие сочные цвета', 'добавь сочности и контраста'],
-        'short': {'en': 'vivid colours', 'ru': 'яркие цвета'}},
-    'film_fade': {            # faded blacks, visible grain, a hint of warmth
-        'en': ['faded vintage film look', 'old film stock: washed-out blacks, visible grain, a hint of warmth', 'retro analog photo feel'],
-        'ru': ['выцветшая плёнка с зерном', 'ретро-плёнка: блёклые тени, зерно, чуть теплее'],
-        'short': {'en': 'faded film', 'ru': 'выцветшая плёнка'}},
-    'dramatic': {             # strong contrast, a heavy vignette, crisp, slightly desaturated
-        'en': ['dramatic moody look', 'high contrast, crisp details and heavy dark corners', 'make it gritty and intense, with slightly muted colours'],
-        'ru': ['драматичный вид', 'резче и контрастнее, сильная виньетка, цвета чуть приглушить'],
-        'short': {'en': 'dramatic contrast', 'ru': 'драматичный контраст'}},
-    'bright_airy': {          # lifted exposure, soft fade, slightly less saturated
-        'en': ['bright and airy', 'lift the exposure for a light, soft, airy feel', 'clean light look with gentle, slightly muted colours'],
-        'ru': ['светлый воздушный вид', 'подними экспозицию, чтобы стало мягче и легче'],
-        'short': {'en': 'bright airy light', 'ru': 'светлый воздушный тон'}},
-}
-# ------------------------------------------------------------------------------------------------------------------ presets that are commands
-_SPECS = {}
+# ------------------------------------------------------------------------------------------------------------------ presets
+BACKENDS = {'lab': (), 'imagemagick': ('magick', 'convert'), 'ffmpeg': ('ffmpeg',), 'gmic': ('gmic',), 'darktable': ('darktable-cli',), 'script': ()}      # the programs a backend runs ((): any / none)
+PACKAGES = {'imagemagick': 'imagemagick', 'ffmpeg': 'ffmpeg', 'gmic': 'gmic', 'darktable': 'darktable'}                                             # the apt package of a backend
+PHRASES_FILE = re.compile(r'(?P<name>[a-z][a-z0-9_]*)_(?P<backend>' + '|'.join(BACKENDS) + r')_phrases\.txt')
+DEFAULT_PRESETS = Path(__file__).resolve().parent.parent / 'presets'
 
 
-def register_commands(spec):
-    """Adds presets that are commands to the teacher, next to the ones of this file. ``spec``: ``{name: {'command': ..., 'timeout': ..., 'en': [...], 'ru': [...], 'short': {...}}}``:
-    the command has ``{src}`` and ``{dst}`` (and may use ``{tmp}``), ``timeout`` is in seconds (120); ``en`` (two phrasings at least, three to five are better) and ``ru`` (one at least, two are better) are what a person says for the look, ``short``
-    (optional) a short name of it for the texts that combine presets. They are sampled, blended and said like any preset; a protected brightness or colour is restored after
-    them (they have no other components). -> the normalised spec, to be written into a manifest."""
-    import re
-    normal = {}
-    for name, item in spec.items():
-        if not re.fullmatch(r'[a-z][a-z0-9_]*', name) or name in BUILTIN_PRESETS:
-            raise ValueError(f'preset {name!r}: a name of lower case letters, digits and underscores, not one of {sorted(BUILTIN_PRESETS)}')
-        command = item.get('command')
+@dataclass
+class Preset:
+    """A look and what makes it. ``ops``: its operations ((name, value) pairs, from its ``_ops.txt``: a preset of the ``lab`` backend has them, one that is a program usually none); ``command``: the line of the program that makes the
+    picture (``{src}`` ``{dst}`` ``{tmp}``), None for the ``lab`` backend; ``phrases``: what a person says for it, ``{'en': [...], 'ru': [...], ...}`` (a language it has no phrase in is empty
+    and is not trained for it), the first of each language its short name.
+    ``id`` is the sha256 of what makes the picture (the name, the backend, the operations, the command, the timeout), not of the phrases."""
+    name: str
+    backend: str
+    phrases: dict
+    ops: tuple = ()
+    command: Optional[str] = None
+    timeout: float = 120
+
+    def __post_init__(self):
+        self.ops = tuple((str(n), float(v)) for n, v in self.ops)
+        self.phrases = {lang: tuple(texts) for lang, texts in self.phrases.items()}
+        for lang in LANGS:
+            self.phrases.setdefault(lang, ())
+        what = {'name': self.name, 'backend': self.backend, 'ops': [list(o) for o in self.ops], 'command': self.command, 'timeout': self.timeout}
+        self.id = hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()
+
+    def short(self, lang):
+        return self.phrases[lang][0]
+
+    def to_dict(self):
+        return {'name': self.name, 'backend': self.backend, 'ops': [list(o) for o in self.ops], 'command': self.command, 'timeout': self.timeout,
+                'phrases': {lang: list(texts) for lang, texts in self.phrases.items()}}
+
+    @staticmethod
+    def from_dict(d):
+        return Preset(d['name'], d['backend'], d['phrases'], d['ops'], d['command'], d['timeout'])
+
+
+def check_preset(preset):
+    """Raises ValueError that says what is wrong with a preset."""
+    name, backend = preset.name, preset.backend
+    where = f'preset {name!r} ({backend})'
+    if not re.fullmatch(r'[a-z][a-z0-9_]*', name):
+        raise ValueError(f'{where}: a name is lower case letters, digits and underscores')
+    if backend not in BACKENDS:
+        raise ValueError(f'{where}: the backend is one of {sorted(BACKENDS)}')
+    if not isinstance(preset.timeout, (int, float)) or isinstance(preset.timeout, bool) or preset.timeout <= 0:
+        raise ValueError(f'{where}: the timeout is a number of seconds')
+    if backend == 'lab':
+        if preset.command or not preset.ops:
+            raise ValueError(f'{where}: the lab backend runs operations, which are listed in {name}_lab_ops.txt (one a line: `exposure 0.5`; the operations are {sorted(OPS)}), '
+                             f'or give the preset a command ({name}_<backend>_command.txt) and another backend')
+    else:
+        command = preset.command
         if not isinstance(command, str) or '{src}' not in command or '{dst}' not in command:
-            raise ValueError(f'preset {name!r}: "command" is a line with {{src}} and {{dst}}')
-        en, ru = list(item.get('en') or []), list(item.get('ru') or [])
-        if len(en) < 2 or len(ru) < 1 or not all(isinstance(t, str) and t.strip() for t in en + ru):
-            raise ValueError(f'preset {name!r}: say what it is, in "en" (two phrasings at least) and "ru" (one at least)')
-        short = {lang: str((item.get('short') or {}).get(lang) or texts[0]) for lang, texts in (('en', en), ('ru', ru))}
-        timeout = item.get('timeout', 120)
-        if not isinstance(timeout, (int, float)) or timeout <= 0:
-            raise ValueError(f'preset {name!r}: "timeout" is a number of seconds')
-        normal[name] = {'command': command, 'timeout': timeout, 'en': en, 'ru': ru, 'short': short}
-    for name, item in normal.items():
-        COMMANDS[name], PRESETS[name] = {'command': item['command'], 'timeout': item['timeout']}, []
-        PRESET_TEXTS[name] = {'en': item['en'], 'ru': item['ru'], 'short': item['short']}
-        _SPECS[name] = item
-    return normal
+            raise ValueError(f'{where}: the command is a line with {{src}} and {{dst}}')
+        tools = BACKENDS[backend]
+        program = command.split()[0] if command.split() else ''
+        if tools and Path(program).name not in tools:
+            raise ValueError(f'{where}: a command of the {backend} backend runs {" or ".join(tools)}, this one runs {program!r}')
+    every = [t for texts in preset.phrases.values() for t in texts]
+    if len(preset.phrases['en']) < 2 or not all(isinstance(t, str) and t.strip() for t in every) or any(len(set(texts)) != len(texts) for texts in preset.phrases.values()):
+        raise ValueError(f'{where}: say what it is, in two different phrases of English at least (other languages are optional, each in a section [xx] of the file)')
 
 
-def load_presets(path):
-    """Reads the file of presets (``presets:`` and under it a name for each, see ``register_commands``) and registers them. -> the normalised spec."""
-    import yaml
-    data = yaml.safe_load(Path(path).read_text(encoding='utf-8')) or {}
-    if not isinstance(data.get('presets'), dict) or not data['presets']:
-        raise ValueError(f'{path}: a file with "presets:" and a name for each preset under it')
-    return register_commands(data['presets'])
+def imagemagick_line(ops):
+    """The ImageMagick command line for the operations that it has (saturation, contrast, exposure). Raises ValueError for any other."""
+    args = ['convert', '{src}']
+    for name, value in ops:
+        if name == 'saturation':
+            args += ['-modulate', f'100,{100 * (1 + value):.0f},100']
+        elif name == 'contrast':
+            args += ['-sigmoidal-contrast' if value > 0 else '+sigmoidal-contrast', f'{1 + 8 * abs(value):.2f},50%']
+        elif name == 'exposure':
+            args += ['-colorspace', 'RGB', '-evaluate', 'Multiply', f'{2 ** value:.4f}', '-colorspace', 'sRGB']
+        else:
+            raise ValueError(f'ImageMagick has no command for {name!r} here')
+    return ' '.join(args + ['-depth', '8', '{dst}'])
 
 
-def unregister_commands():
-    """Removes the presets that are commands (the teacher is as it is without them)."""
-    for name in list(_SPECS):
-        COMMANDS.pop(name, None), PRESETS.pop(name, None), PRESET_TEXTS.pop(name, None)
-    _SPECS.clear()
+SECTION = re.compile(r'\[([a-z]{2})\]')
 
 
-def command_spec():
-    """The presets that are commands and are registered now (what a manifest keeps, so that it can be run without the file)."""
-    return dict(_SPECS)
+def read_phrases(path):
+    """The phrases of a file: one a line, blank lines and lines that begin with # are skipped; a line ``[de]`` (the two letters of the language) starts the phrases of that language, before the
+    first one they are English. -> {language: [phrases]}, English and Russian always there."""
+    phrases, language = {lang: [] for lang in LANGS}, 'en'
+    seen = {'en'}
+    for line in Path(path).read_text(encoding='utf-8').splitlines():
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        section = SECTION.fullmatch(line)
+        if section is None:
+            phrases[language].append(line)
+            continue
+        language = section[1]
+        if language in seen:
+            raise ValueError(f'{path}: section {line}: the language is already given (English is the start of the file)')
+        seen.add(language)
+        phrases.setdefault(language, [])
+    return phrases
 
 
-def uses_command(program):
-    return any(name in COMMANDS for name in program.presets)
+def read_command(path):
+    """A command file: the line of the command, and optionally ``timeout: SECONDS``; blank lines and lines that begin with # are skipped. -> (command, timeout)."""
+    command, timeout = None, 120
+    for line in Path(path).read_text(encoding='utf-8').splitlines():
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        if line.startswith('timeout:'):
+            try:
+                timeout = float(line.split(':', 1)[1])
+            except ValueError:
+                raise ValueError(f'{path}: "timeout:" is followed by a number of seconds') from None
+        elif command is None:
+            command = line
+        else:
+            raise ValueError(f'{path}: one line of command (and a "timeout:" line), no more')
+    if command is None:
+        raise ValueError(f'{path}: no command')
+    return command, timeout
+
+
+def read_ops(path):
+    """An operations file: one a line, ``exposure 0.5`` (the name of an operation of ``OPS`` and its value); blank lines and lines that begin with # are skipped. -> ((name, value), ...)."""
+    ops = []
+    for line in Path(path).read_text(encoding='utf-8').splitlines():
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        parts = line.split()
+        try:
+            name, value = parts[0], float(parts[1])
+            if len(parts) != 2 or name not in OPS or name == 'color_toward':
+                raise ValueError
+        except (ValueError, IndexError):
+            raise ValueError(f'{path}: {line!r}: a line is an operation and its value, the operation one of {sorted(set(OPS) - {"color_toward"})}') from None
+        ops.append((name, value))
+    if not ops:
+        raise ValueError(f'{path}: no operations')
+    return tuple(ops)
+
+
+def read_presets(*folders):
+    """The presets of folders: a file ``<preset>_<backend>_phrases.txt`` makes one preset of that name on that backend. A preset of the ``lab`` backend has its operations in
+    ``<preset>_lab_ops.txt``; on the ``imagemagick`` backend a preset that has ``_ops.txt`` and no command gets one made from them (if they are only the operations ImageMagick has). Any other
+    preset has ``<preset>_<backend>_command.txt``. -> the list of the presets, in the order of (name, backend)."""
+    found = {}
+    for folder in folders:
+        folder = Path(folder)
+        if not folder.is_dir():
+            raise ValueError(f'{folder}: no such folder of presets')
+        for path in sorted(folder.glob('*_phrases.txt')):
+            match = PHRASES_FILE.fullmatch(path.name)
+            if match is None:
+                raise ValueError(f'{path}: a file of phrases is named <preset>_<backend>_phrases.txt, the backend one of {sorted(BACKENDS)}')
+            name, backend = match['name'], match['backend']
+            if (name, backend) in found:
+                raise ValueError(f'{path}: {name} on {backend} is already defined')
+            command_file = path.with_name(f'{name}_{backend}_command.txt')
+            command, timeout = read_command(command_file) if command_file.exists() else (None, 120)
+            ops_file = path.with_name(f'{name}_{backend}_ops.txt')
+            ops = read_ops(ops_file) if ops_file.exists() else ()
+            if backend == 'imagemagick' and command is None and ops:
+                try:
+                    command = imagemagick_line(ops)
+                except ValueError as error:
+                    raise ValueError(f'{path}: {error}; write the command of {name} in {command_file.name}') from None
+            if backend != 'lab' and command is None:
+                raise ValueError(f'{path}: {name} on {backend} needs a command: write it in {command_file.name}')
+            preset = Preset(name, backend, read_phrases(path), ops, command, timeout)
+            check_preset(preset)
+            found[(name, backend)] = preset
+        for path in sorted([*folder.glob('*_command.txt'), *folder.glob('*_ops.txt')]):
+            kind = 'command' if path.name.endswith('_command.txt') else 'ops'
+            if not path.with_name(path.name.replace(f'_{kind}.txt', '_phrases.txt')).exists():
+                raise ValueError(f'{path}: {"a command" if kind == "command" else "operations"} without phrases: write {path.name.replace(f"_{kind}.txt", "_phrases.txt")}')
+    if not found:
+        raise ValueError(f'no <preset>_<backend>_phrases.txt in {", ".join(map(str, folders))}')
+    return [found[key] for key in sorted(found)]
+
+
+def check_tools(presets):
+    """Raises RuntimeError that says which programs of the presets are not installed (and the package to install)."""
+    missing = {}
+    for preset in presets:
+        if preset.command:
+            program = preset.command.split()[0]
+            if shutil.which(program) is None and not (preset.backend == 'imagemagick' and any(shutil.which(t) for t in BACKENDS['imagemagick'])):
+                missing.setdefault((preset.backend, program), []).append(preset.name)
+    if missing:
+        lines = [f'{program} for {", ".join(sorted(names))}' for (backend, program), names in sorted(missing.items())]
+        packages = sorted({PACKAGES[backend] for backend, _ in missing if backend in PACKAGES})
+        raise RuntimeError('the programs of some presets are not installed: ' + '; '.join(lines) + (f' (apt install {" ".join(packages)})' if packages else ''))
+
+
+REGISTRY = {}                      # id -> Preset: the presets the teacher knows now
+
+
+def use(presets):
+    """The teacher knows exactly these presets from now on."""
+    REGISTRY.clear()
+    for preset in presets:
+        REGISTRY[preset.id] = preset
+
+
+def preset_of(ref):
+    """A preset by its id, or by its name (the one on the ``lab`` backend, or the only one of that name)."""
+    if ref in REGISTRY:
+        return REGISTRY[ref]
+    named = [p for p in REGISTRY.values() if p.name == ref]
+    if len(named) > 1:
+        named = [p for p in named if p.backend == 'lab'] or named
+    if len(named) != 1:
+        raise KeyError(f'no preset {ref!r}' if not named else f'{len(named)} presets are named {ref!r}: name one by its id')
+    return named[0]
+
+
+def pid(name, backend='lab'):
+    """The id of the preset of a name on a backend."""
+    for preset in REGISTRY.values():
+        if preset.name == name and preset.backend == backend:
+            return preset.id
+    raise KeyError(f'no preset {name!r} on {backend!r}')
 
 
 # ------------------------------------------------------------------------------------------------------------------ augmentations
@@ -384,14 +514,13 @@ NOISE_PREFIXES = {'en': ['please ', 'can you ', 'i want ', 'just ', 'make it: ',
 NOISE_ENDINGS = ['', '', '.', '!']
 
 
-def say_differently(text, rng):
-    """The command as a person might type it: the case, a full stop or an exclamation mark, a polite or filler opening. What it says does not change."""
-    language = 'ru' if any('а' <= c <= 'я' or c == 'ё' for c in text.lower()) else 'en'
+def say_differently(text, rng, lang='en'):
+    """The command (said in ``lang``) as a person might type it: the case, a full stop or an exclamation mark, and, in a language that has openings, a polite or filler one. What it says does not change."""
     out = text.rstrip('.!')
     case = int(rng.integers(0, 3))
     out = out.lower() if case == 1 else out[:1].upper() + out[1:] if case == 2 else out
-    if rng.random() < 0.4:
-        prefix = NOISE_PREFIXES[language][int(rng.integers(0, len(NOISE_PREFIXES[language])))]
+    if rng.random() < 0.4 and lang in NOISE_PREFIXES:
+        prefix = NOISE_PREFIXES[lang][int(rng.integers(0, len(NOISE_PREFIXES[lang])))]
         out = prefix + out
     return out + NOISE_ENDINGS[int(rng.integers(0, len(NOISE_ENDINGS)))]
 
@@ -401,16 +530,18 @@ def _extras(t, program):
 
 
 def _edit_texts(program):
-    """-> [(language, the command)]: how a program is said, several ways. The identity: the four phrases; a preset alone: its five texts; a preset with operations: three of its
-    texts and the operations after them; two presets: the numbers and two natural phrasings; operations alone: one text per language."""
+    """-> [(language, the command)]: how a program is said, several ways. The identity: the four phrases; a preset alone: all its phrases, in every language it has (a language that has no
+    grammar here, that is none but English and Russian, only when there is no negation and no strength to say); a preset with operations: three of its texts and the operations after them;
+    two presets: the numbers and two natural phrasings; operations alone: one text per language."""
     en, ru = LANGS['en'], LANGS['ru']
     if program.identity:
         return [('en', p) for p in en['identity']] + [('ru', p) for p in ru['identity']]
-    names = list(program.presets)
+    presets = [preset_of(ref) for ref in program.presets]
+    names = [preset.name for preset in presets]
     then = lambda lang: ', ' + LANGS[lang]['then'] + ' '
     if len(names) == 2:
         a, b, w = names[0], names[1], program.blend
-        shorts = {lang: [PRESET_TEXTS[n]['short'][lang] for n in names] for lang in ('en', 'ru')}
+        shorts = {lang: [preset.short(lang) for preset in presets] for lang in ('en', 'ru')}
         pct = round(100 * w)
         if w <= 0.35:
             natural_en = f'{shorts["en"][0]} with a hint of {shorts["en"][1]}'
@@ -422,22 +553,23 @@ def _edit_texts(program):
                 ('ru', f'смесь: {shorts["ru"][0]} и {shorts["ru"][1]}, доля второго {pct}%')]
         return [(lang, then(lang).join([text] + _extras(LANGS[lang], program))) for lang, text in base]
     if names:
-        texts = PRESET_TEXTS[names[0]]
+        texts = presets[0].phrases
         if not program.ops:
-            return [('en', t) for t in texts['en']] + [('ru', t) for t in texts['ru']]
+            plain = not program.exclude and program.strength >= 1.0
+            return [(lang, t) for lang, said in texts.items() if lang in LANGS or plain for t in said]
         chosen = [('en', texts['en'][0]), ('en', texts['en'][1]), ('ru', texts['ru'][0])]
         return [(lang, then(lang).join([text] + _extras(LANGS[lang], program))) for lang, text in chosen]
     return [(lang, then(lang).join(_extras(LANGS[lang], program))) for lang in ('en', 'ru')]
 
 
 def variants(program):
-    """-> the prompts of a program, each a dict of the fields ``edit`` / ``not`` / ``note`` in one language: 5 for a preset, 4 for the identity, 3 for the rest of the
-    programs with a preset, 2 for operations alone. The negation and the strength are said in the language of the command."""
+    """-> the prompts of a program, each a dict of the fields ``edit`` / ``not`` / ``note`` and the ``lang`` of the command: all the phrases of the preset for a preset alone (at least 3), 4 for
+    the identity, 3 for the rest of the programs with a preset, 2 for operations alone. The negation and the strength are said in the language of the command."""
     out = []
     for lang, edit in _edit_texts(program):
-        t = LANGS[lang]
-        out.append({'edit': edit, 'not': ', '.join(t['not'][c] for c in program.exclude),
-                    'note': t['strength'].format(p=round(100 * program.strength)) if program.strength < 1.0 else ''})
+        t = LANGS.get(lang)
+        out.append({'edit': edit, 'not': ', '.join(t['not'][c] for c in program.exclude) if t else '',
+                    'note': t['strength'].format(p=round(100 * program.strength)) if t and program.strength < 1.0 else '', 'lang': lang})
     return out
 
 
@@ -447,7 +579,7 @@ def render(program, lang='en', variant=0):
     if program.identity:
         edit = t['identity'][variant % len(t['identity'])]
     else:
-        names = list(program.presets)
+        names = [preset_of(ref).name for ref in program.presets]
         if len(names) == 2:
             parts = [t['blend'].format(a=names[0], b=names[1], w=f'{program.blend:.2f}')]
         elif names:
@@ -464,15 +596,20 @@ def render(program, lang='en', variant=0):
 # ------------------------------------------------------------------------------------------------------------------ sampling programs
 def random_program(rng, kind=None, exclude_rate=0.3, strength_rate=0.25):
     """kind: 'identity', 'preset', 'preset_ops' (a preset and one or two operations), 'blend', 'ops' or None for a random kind."""
-    kind = kind or rng.choice(['identity', 'preset', 'preset', 'preset_ops', 'blend', 'ops'])
-    names = sorted(PRESETS)
+    names = sorted(REGISTRY)                                    # the ids of the presets the teacher knows
+    blends = len({REGISTRY[i].name for i in names}) >= 2         # a blend is of two looks: a folder with one preset has none
+    kind = kind or rng.choice(['identity', 'preset', 'preset', 'preset_ops'] + ['blend'] * blends + ['ops'])
     program = Program(seed=int(rng.integers(0, 2 ** 31)))
     if kind == 'identity':
         return program
     if kind in ('preset', 'preset_ops'):
         program.presets = [str(rng.choice(names))]
     elif kind == 'blend':
-        program.presets = [str(n) for n in rng.choice(names, size=2, replace=False)]
+        distinct = sorted({preset_of(i).name for i in names})
+        if len(distinct) < 2:
+            raise ValueError('a blend needs two presets of different names')
+        pair = rng.choice(distinct, size=2, replace=False)                       # two looks, then one maker of each
+        program.presets = [str(rng.choice([i for i in names if REGISTRY[i].name == n])) for n in pair]
         program.blend = float(np.round(rng.uniform(0.2, 0.8), 2))
     if kind in ('preset_ops', 'ops'):
         for name in rng.choice([n for n in OPS if n != 'color_toward'] + ['color_toward'], size=int(rng.integers(1, 3)), replace=False):
@@ -504,77 +641,40 @@ def is_held_out(program, share=0.2):
     after some presets, chosen by a hash of the names, never by the photo."""
     import zlib
     key = lambda text: zlib.crc32(text.encode()) % 1000 < share * 1000
-    if len(program.presets) == 2:
-        return key('|'.join(sorted(program.presets)))
-    return bool(program.presets and program.ops and any(key(f'{program.presets[0]}+{op.name}') for op in program.ops))
-
-
-# ------------------------------------------------------------------------------------------------------------------ ImageMagick
-def imagemagick_command(program, source, target):
-    """The ``convert`` command line for the operations of a program that ImageMagick has (saturation, contrast, exposure): a preset made only
-    of these, or extra operations of these kinds. Raises ValueError for anything else (use the exact teacher)."""
-    if uses_command(program):
-        raise ValueError('a preset that is a command is run as it is: the exact teacher does it')
-    ops = [step for preset in program.presets[:1] for step in _steps(program, preset)] + program.ops
-    args = ['convert', str(source)]
-    for op in ops:
-        if op.name == 'saturation':
-            args += ['-modulate', f'100,{100 * (1 + op.value):.0f},100']
-        elif op.name == 'contrast':
-            args += ['-sigmoidal-contrast' if op.value > 0 else '+sigmoidal-contrast', f'{1 + 8 * abs(op.value):.2f},50%']
-        elif op.name == 'exposure':
-            args += ['-colorspace', 'RGB', '-evaluate', 'Multiply', f'{2 ** op.value:.4f}', '-colorspace', 'sRGB']
-        else:
-            raise ValueError(f'ImageMagick has no command for {op.name!r} here')
-    return args + ['-depth', '8', str(target)]
-
-
-def run_imagemagick(program, source, target):
-    if shutil.which('convert') is None:
-        raise RuntimeError('ImageMagick (convert) is not installed')
-    subprocess.run(imagemagick_command(program, source, target), check=True, capture_output=True)
-    return target
-
-
-# ------------------------------------------------------------------------------------------------------------------ pairs
-def write_pair(directory, name, source, program, lang, variant=0):
-    """Writes x.png and y.png (lossless, 8 bit sRGB) and the line of the manifest; returns the record."""
-    from PIL import Image
-    directory = Path(directory)
-    directory.mkdir(parents=True, exist_ok=True)
-    result = execute(program, source)
-    to8 = lambda a: np.rint(np.clip(a, 0, 1) * 255).astype(np.uint8)
-    Image.fromarray(to8(source)).save(directory / f'{name}_x.png')
-    Image.fromarray(to8(result)).save(directory / f'{name}_y.png')
-    record = {'name': name, 'teacher': VERSION, 'lang': lang, 'fields': render(program, lang, variant), 'program': program.to_dict()}
-    with (directory / 'manifest.jsonl').open('a', encoding='utf-8') as f:
-        f.write(json.dumps(record, ensure_ascii=False) + '\n')
-    return record
+    names = [preset_of(ref).name for ref in program.presets]                      # by the name, so a preset is held out whatever backend makes it
+    if len(names) == 2:
+        return key('|'.join(sorted(names)))
+    return bool(names and program.ops and any(key(f'{names[0]}+{op.name}') for op in program.ops))
 
 
 # ------------------------------------------------------------------------------------------------------------------ a check of a command
 def main(argv=None):
-    """``python -m training.imgteacher PRESETS.yaml NAME PICTURE RESULT.png``: runs one preset of the file on one picture, as the teacher would, and says what it took and what it
-    changed: the check of a command before it is made into data."""
+    """``python -m training.imgteacher FOLDER PRESET_BACKEND PICTURE RESULT.png``: runs one preset of a folder of presets (``my_film_imagemagick``: the part of the name of its phrases file before
+    ``_phrases.txt``) on one picture, as the teacher would, and says what it took and what it changed: the check of a preset before it is made into data."""
     import argparse
     import time
     from PIL import Image
     p = argparse.ArgumentParser(description=main.__doc__)
-    p.add_argument('presets', type=Path), p.add_argument('name'), p.add_argument('picture', type=Path), p.add_argument('result', type=Path)
+    p.add_argument('folder', type=Path), p.add_argument('preset'), p.add_argument('picture', type=Path), p.add_argument('result', type=Path)
     args = p.parse_args(argv)
-    spec = load_presets(args.presets)
-    if args.name not in spec:
-        raise SystemExit(f'{args.name!r} is not in {args.presets}: {sorted(spec)}')
+    presets = read_presets(args.folder)
+    chosen = [preset for preset in presets if f'{preset.name}_{preset.backend}' == args.preset]
+    if not chosen:
+        raise SystemExit(f'{args.preset!r} is not in {args.folder}: {[f"{p.name}_{p.backend}" for p in presets]}')
+    check_tools(chosen)
+    use(presets)
     from .imgdata import flatten
     with Image.open(args.picture) as image:
         x = np.asarray(flatten(image)).astype(np.float64) / 255.0
     started = time.time()
-    y = execute(Program(presets=[args.name]), x)
+    y = execute(Program(presets=[chosen[0].id]), x)
     Image.fromarray(np.rint(np.clip(y, 0, 1) * 255).astype(np.uint8)).save(args.result)
     lx, ly = srgb_to_lab(x), srgb_to_lab(y)
-    print(f'{args.name}: {x.shape[1]} x {x.shape[0]} in {time.time() - started:.2f} s -> {args.result}; mean change of L* {np.abs(ly[..., 0] - lx[..., 0]).mean():.1f}, '
-          f'of the colour {np.abs(ly[..., 1:] - lx[..., 1:]).mean():.1f} (0 would mean the command did nothing)')
+    print(f'{args.preset}: {x.shape[1]} x {x.shape[0]} in {time.time() - started:.2f} s -> {args.result}; mean change of L* {np.abs(ly[..., 0] - lx[..., 0]).mean():.1f}, '
+          f'of the colour {np.abs(ly[..., 1:] - lx[..., 1:]).mean():.1f} (0 would mean the preset did nothing)')
 
+
+use(read_presets(DEFAULT_PRESETS))                  # the built-in presets, on the lab backend: the teacher knows them until it is told others (``use``)
 
 if __name__ == '__main__':
     main()

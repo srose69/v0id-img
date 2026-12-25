@@ -1,0 +1,26 @@
+# The look of the film Fuji Astia 100F (slide film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into fuji_astia_100f_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Fuji Astia 100F
+Fuji Astia 100F film look
+shot on Fuji Astia 100F
+make it look like Fuji Astia 100F, a slide film
+[ru]
+Fuji Astia 100F
+плёнка Fuji Astia 100F
+снято на Fuji Astia 100F
+сделай как на Fuji Astia 100F, слайд-плёнка
+[es]
+Fuji Astia 100F
+aspecto de película Fuji Astia 100F
+fotografiado con Fuji Astia 100F
+que parezca Fuji Astia 100F, película de diapositivas
+[de]
+Fuji Astia 100F
+Fuji Astia 100F-Filmlook
+aufgenommen auf Fuji Astia 100F
+lass es wie Fuji Astia 100F aussehen, ein Diafilm
+[fr]
+Fuji Astia 100F
+look pellicule Fuji Astia 100F
+photographié sur Fuji Astia 100F
+donne l'aspect de Fuji Astia 100F, une pellicule diapositive

@@ -140,16 +140,22 @@ def test_text_part_does_not_see_the_statistics_but_the_block_sees_the_text(cfg):
     assert not torch.allclose(a.S, d.S)
 
 
-def test_pad_positions_act_as_sinks(cfg):
+def test_pad_positions_are_masked_out_of_the_attention_to_the_prefix(cfg):
     model = build_model(cfg).eval()
     batch = make_batch(cfg)
     prefix = model.encode_prompt(batch['ids'], batch['stat'], cache_kv=True)
-    k, v = prefix.kv[0]
+    k, v, bias = prefix.kv[0]
     pad = prefix.pad[0]
-    assert pad.sum() == 3 and (v[0][:, pad] == 0).all()
-    attn = model.blocks[0].attn
-    assert torch.allclose(k[0][:, pad], attn.k_pad[:, None, :].expand(-1, 3, -1))
-    assert not (v[0][:, ~pad] == 0).all()
+    assert pad.sum() == 3 and bias.shape == (2, 1, 1, pad.numel())
+    assert torch.isneginf(bias[0, 0, 0, pad]).all() and (bias[0, 0, 0, ~pad] == 0).all()                  # -inf at PAD, nothing elsewhere
+    assert not hasattr(model.blocks[0].attn, 'k_pad')
+    attn, u = model.blocks[0].attn, torch.randn(2, GRID[0] * GRID[1], cfg.dim)
+    from model.rope import axial_cos_sin, grid_positions
+    cos, sin = axial_cos_sin(cfg.rope.axes_dims, cfg.rope.theta, grid_positions(*GRID))
+    with torch.no_grad():
+        base = attn(u, (k, v, bias), cos, sin)[0]
+        shaken = attn(u, (k + torch.randn_like(k) * pad[None, None, :, None], v + torch.randn_like(v) * pad[None, None, :, None], bias), cos, sin)[0]
+    torch.testing.assert_close(base, shaken, rtol=0, atol=1e-6)                                         # what the PAD positions hold does not reach the output
 
 
 def test_noisy_input_and_time_change_the_output(cfg):

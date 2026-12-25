@@ -1,0 +1,28 @@
+# The same look as teal_orange_lab, made by darktable with the style teal_orange_darktable.xmp (modules of darktable 4.6 with their parameters). Put this folder next to presets/ to build a dataset that has both.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+teal and orange grade
+cinematic teal and orange
+warm highlights and cool teal shadows, a bit more contrast
+movie colour grade: orange lights, teal darks
+blockbuster teal-orange look
+[ru]
+бирюзово-оранжевая гамма
+кинематографичный бирюзово-оранжевый
+тёплые света и холодные тени, чуть контрастнее
+киношная цветокоррекция: оранжевые света, бирюзовые тени
+голливудский бирюзово-оранжевый стиль
+[es]
+gradación turquesa y naranja
+turquesa y naranja de cine
+luces cálidas y sombras frías turquesa, un poco más de contraste
+etalonaje de película: luces naranjas, sombras turquesa
+[de]
+Türkis-Orange-Look
+filmischer Türkis-Orange-Look
+warme Lichter und kühle türkise Schatten, etwas mehr Kontrast
+Kino-Farbgebung: orange Lichter, türkise Tiefen
+[fr]
+étalonnage sarcelle et orange
+look cinéma sarcelle et orange
+hautes lumières chaudes et ombres turquoise froides, un peu plus de contraste
+étalonnage de film : lumières orange, ombres turquoise

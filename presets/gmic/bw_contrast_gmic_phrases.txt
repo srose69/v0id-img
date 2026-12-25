@@ -1,0 +1,31 @@
+# The same look as bw_contrast_lab, made by gmic. Put this folder next to presets/ to build a dataset that has both.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+contrasty black and white
+turn it into a punchy monochrome
+black and white with strong contrast
+convert to monochrome with deep blacks and bright whites
+classic high-contrast black and white
+[ru]
+контрастное чёрно-белое
+сделай чёрно-белым, с сильным контрастом
+выразительная монохромная обработка
+переведи в ч/б с глубокими чёрными и яркими белыми
+классическое контрастное чёрно-белое фото
+[es]
+blanco y negro con mucho contraste
+conviértelo en un monocromo con carácter
+blanco y negro de contraste fuerte
+pasa a monocromo con negros profundos y blancos brillantes
+blanco y negro clásico de alto contraste
+[de]
+kontrastreiches Schwarzweiß
+mach daraus ein kräftiges Monochrom
+Schwarzweiß mit starkem Kontrast
+in Monochrom umwandeln, mit tiefem Schwarz und hellem Weiß
+klassisches Schwarzweiß mit hohem Kontrast
+[fr]
+noir et blanc contrasté
+transforme-le en monochrome percutant
+noir et blanc très contrasté
+passe en monochrome avec des noirs profonds et des blancs lumineux
+noir et blanc classique à fort contraste

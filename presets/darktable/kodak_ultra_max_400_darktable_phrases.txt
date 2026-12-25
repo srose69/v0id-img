@@ -1,0 +1,26 @@
+# The look of the film Kodak Ultra Max 400 (colour negative film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into kodak_ultra_max_400_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Kodak Ultra Max 400
+Kodak Ultra Max 400 film look
+shot on Kodak Ultra Max 400
+make it look like Kodak Ultra Max 400, a colour negative film
+[ru]
+Kodak Ultra Max 400
+плёнка Kodak Ultra Max 400
+снято на Kodak Ultra Max 400
+сделай как на Kodak Ultra Max 400, цветная негативная плёнка
+[es]
+Kodak Ultra Max 400
+aspecto de película Kodak Ultra Max 400
+fotografiado con Kodak Ultra Max 400
+que parezca Kodak Ultra Max 400, película negativa en color
+[de]
+Kodak Ultra Max 400
+Kodak Ultra Max 400-Filmlook
+aufgenommen auf Kodak Ultra Max 400
+lass es wie Kodak Ultra Max 400 aussehen, ein Farbnegativfilm
+[fr]
+Kodak Ultra Max 400
+look pellicule Kodak Ultra Max 400
+photographié sur Kodak Ultra Max 400
+donne l'aspect de Kodak Ultra Max 400, une pellicule négative couleur

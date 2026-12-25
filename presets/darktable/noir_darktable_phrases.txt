@@ -1,0 +1,26 @@
+# The same look as noir_lab, made by darktable with the style noir_darktable.xmp (modules of darktable 4.6 with their parameters). Put this folder next to presets/ to build a dataset that has both.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+film noir
+gritty black and white crime movie look
+dark, grainy monochrome with hard contrast and heavy vignette
+make it a noir scene
+[ru]
+фильм-нуар
+зернистое чёрно-белое как в старом детективе
+тёмный зернистый монохром с жёстким контрастом и сильной виньеткой
+сделай сцену в стиле нуар
+[es]
+cine negro
+blanco y negro crudo de película de crímenes
+monocromo oscuro y granulado con contraste duro y viñeta fuerte
+convierte esto en una escena de cine negro
+[de]
+Film noir
+raues Schwarzweiß wie im Kriminalfilm
+dunkles, körniges Monochrom mit hartem Kontrast und starker Vignette
+mach daraus eine Noir-Szene
+[fr]
+film noir
+noir et blanc brut de polar
+monochrome sombre et granuleux, contraste dur et fort vignettage
+fais-en une scène de film noir

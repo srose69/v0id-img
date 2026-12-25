@@ -1,0 +1,26 @@
+# A look made by a script of your own (the backend `script` runs any command line); the command is in duotone_warm_script_command.txt. One phrase a line; the lines before the first [xx] are English.
+# The first phrase of each language is its short name (the texts that blend two presets use it).
+warm duotone
+two-colour print from deep indigo to orange
+map the shadows to dark blue and the highlights to warm orange
+a stylish duotone poster look
+[ru]
+тёплый дуотон
+двухцветная печать от глубокого индиго к оранжевому
+тени в тёмно-синий, света в тёплый оранжевый
+стильный дуотон как на постере
+[es]
+duotono cálido
+impresión a dos colores del índigo profundo al naranja
+sombras en azul oscuro y luces en naranja cálido
+un elegante aspecto de póster duotono
+[de]
+warmes Duotone
+Zweifarbdruck von tiefem Indigo zu Orange
+Schatten dunkelblau, Lichter warm orange
+ein stilvoller Duotone-Poster-Look
+[fr]
+duotone chaud
+impression bicolore de l'indigo profond à l'orange
+ombres en bleu foncé et hautes lumières en orange chaud
+un élégant rendu d'affiche duotone

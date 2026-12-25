@@ -1,0 +1,26 @@
+# The same look as muted_tones_lab, made by imagemagick. Put this folder next to presets/ to build a dataset that has both.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+muted tones
+desaturated, calm colours
+tone the colours down for a quiet, subdued look
+less colour, more restraint
+[ru]
+приглушённые тона
+ненасыщенные спокойные цвета
+убавь цвета для тихого сдержанного вида
+меньше цвета, больше сдержанности
+[es]
+tonos apagados
+colores calmados y desaturados
+atenúa los colores para un aspecto tranquilo y sobrio
+menos color, más contención
+[de]
+gedämpfte Töne
+entsättigte, ruhige Farben
+Farben zurücknehmen für einen ruhigen, dezenten Look
+weniger Farbe, mehr Zurückhaltung
+[fr]
+tons atténués
+couleurs calmes et désaturées
+atténue les couleurs pour un rendu calme et sobre
+moins de couleur, plus de retenue

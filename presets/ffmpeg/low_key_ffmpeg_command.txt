@@ -1,0 +1,1 @@
+ffmpeg -y -v error -i {src} -vf "eq=brightness=-0.12:contrast=1.35,vignette=PI/4" {dst}

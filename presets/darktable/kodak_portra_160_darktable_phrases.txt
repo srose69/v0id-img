@@ -1,0 +1,26 @@
+# The look of the film Kodak Portra 160 (colour negative film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into kodak_portra_160_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Kodak Portra 160
+Kodak Portra 160 film look
+shot on Kodak Portra 160
+make it look like Kodak Portra 160, a colour negative film
+[ru]
+Kodak Portra 160
+плёнка Kodak Portra 160
+снято на Kodak Portra 160
+сделай как на Kodak Portra 160, цветная негативная плёнка
+[es]
+Kodak Portra 160
+aspecto de película Kodak Portra 160
+fotografiado con Kodak Portra 160
+que parezca Kodak Portra 160, película negativa en color
+[de]
+Kodak Portra 160
+Kodak Portra 160-Filmlook
+aufgenommen auf Kodak Portra 160
+lass es wie Kodak Portra 160 aussehen, ein Farbnegativfilm
+[fr]
+Kodak Portra 160
+look pellicule Kodak Portra 160
+photographié sur Kodak Portra 160
+donne l'aspect de Kodak Portra 160, une pellicule négative couleur

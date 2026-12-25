@@ -1,0 +1,26 @@
+# The look of the film Kodak Ektachrome 100 VS (slide film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into kodak_ektachrome_100_vs_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Kodak Ektachrome 100 VS
+Kodak Ektachrome 100 VS film look
+shot on Kodak Ektachrome 100 VS
+make it look like Kodak Ektachrome 100 VS, a slide film
+[ru]
+Kodak Ektachrome 100 VS
+плёнка Kodak Ektachrome 100 VS
+снято на Kodak Ektachrome 100 VS
+сделай как на Kodak Ektachrome 100 VS, слайд-плёнка
+[es]
+Kodak Ektachrome 100 VS
+aspecto de película Kodak Ektachrome 100 VS
+fotografiado con Kodak Ektachrome 100 VS
+que parezca Kodak Ektachrome 100 VS, película de diapositivas
+[de]
+Kodak Ektachrome 100 VS
+Kodak Ektachrome 100 VS-Filmlook
+aufgenommen auf Kodak Ektachrome 100 VS
+lass es wie Kodak Ektachrome 100 VS aussehen, ein Diafilm
+[fr]
+Kodak Ektachrome 100 VS
+look pellicule Kodak Ektachrome 100 VS
+photographié sur Kodak Ektachrome 100 VS
+donne l'aspect de Kodak Ektachrome 100 VS, une pellicule diapositive

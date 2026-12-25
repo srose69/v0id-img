@@ -1,0 +1,31 @@
+# What a person would say for this look, a phrase a line. The lines before the first [xx] are English; [ru], [es], [de], [fr] start the phrases of another language (any two letters will do).
+# The first phrase of each language is its short name (the texts that blend two presets use it). Say what the look is, not what the numbers are.
+bright airy light
+bright and airy
+lift the exposure for a light, soft, airy feel
+clean light look with gentle, slightly muted colours
+light and fresh, high-key
+[ru]
+светлый воздушный тон
+светлый воздушный вид
+подними экспозицию, чтобы стало мягче и легче
+чистый светлый стиль с мягкими приглушёнными цветами
+светло и свежо, в высоком ключе
+[es]
+luminoso y aireado
+aspecto claro y ligero
+sube la exposición para un aire suave, claro y ligero
+aspecto limpio y luminoso con colores suaves y algo apagados
+claro y fresco, en clave alta
+[de]
+hell und luftig
+heller, luftiger Look
+Belichtung anheben für eine leichte, weiche, luftige Stimmung
+sauberer heller Look mit sanften, leicht gedämpften Farben
+hell und frisch, High-Key
+[fr]
+lumineux et aérien
+look clair et léger
+augmente l'exposition pour une ambiance douce, claire et aérienne
+rendu lumineux et net avec des couleurs douces, un peu atténuées
+clair et frais, en high-key

@@ -1,0 +1,26 @@
+# The look of the film Fuji Neopan Acros 100 (black and white film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into fuji_neopan_acros_100_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Fuji Neopan Acros 100
+Fuji Neopan Acros 100 film look
+shot on Fuji Neopan Acros 100
+make it look like Fuji Neopan Acros 100, a black and white film
+[ru]
+Fuji Neopan Acros 100
+плёнка Fuji Neopan Acros 100
+снято на Fuji Neopan Acros 100
+сделай как на Fuji Neopan Acros 100, чёрно-белая плёнка
+[es]
+Fuji Neopan Acros 100
+aspecto de película Fuji Neopan Acros 100
+fotografiado con Fuji Neopan Acros 100
+que parezca Fuji Neopan Acros 100, película en blanco y negro
+[de]
+Fuji Neopan Acros 100
+Fuji Neopan Acros 100-Filmlook
+aufgenommen auf Fuji Neopan Acros 100
+lass es wie Fuji Neopan Acros 100 aussehen, ein Schwarzweißfilm
+[fr]
+Fuji Neopan Acros 100
+look pellicule Fuji Neopan Acros 100
+photographié sur Fuji Neopan Acros 100
+donne l'aspect de Fuji Neopan Acros 100, une pellicule noir et blanc

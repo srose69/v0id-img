@@ -1,0 +1,109 @@
+# 1.1B-A160M: 1.12B parameters, 160M of them met by a token in one iteration. For a 24 to 40 GB card at 512 x 288 with checkpointing by blocks
+# (not measured); runs at 2 megapixels. Fourteen blocks of width 1280: attention in the 3rd, 6th, 9th, 12th and 14th on two sets of K/V (the 6th
+# reads the 3rd; the 12th and the 14th read the 9th), the rest local; the blocks 7, 8 and 10 in the middle loop four times. SwiGLU in the first
+# block and the attention blocks, SwiGLU and SwiMGLU alternate between them. Four streams, `static` mixing, dynamic `mhc` in blocks 1, 5, 9, 14.
+arch: v0id-img
+name: v0id-img-1b1-a160m
+vocab_size: 16384                                      # train.py replaces it with the size of the tokenizer
+dim: 1280
+embedding_dim: 160
+norm_eps: 1.0e-6
+residual: {type: static, streams: 4, sinkhorn_iters: 20}       # 4 streams; a block may say `residual: mhc` (a dynamic mixing)
+ple: {dim: 128}                                        # per-layer embeddings; a block reads them when `ple: true`
+rope: {axes_dims: [32, 32, 32, 32], theta: 10000}      # (T, H, W, L); the sum is head_dim
+vae: {name: flux2, latent_channels: 32, stride: 8, patch: 2}
+radio: {name: C-RADIOv4-SO400M, dim: null}             # dim = D, read from the model when it is created
+prompt:
+  fields: {scene: 56, edit: 56, not: 24, note: 24}     # token budgets; 0 drops a field together with its marker
+  stats: {tokens: true, continuous: 4}
+text_layers: {count: 5, heads: 10, kv_heads: 2, hidden: 3392, ple: true}     # a small transformer: 5 layers, an mlp of 2.65 d
+modulator: {bottleneck: 160}
+loops: {train: 2, infer: 3}                            # the outer loop
+deep_supervision: true
+bank: {orders: [2, 3], heads_per_order: 8, table: 32768, seed: 0, row_dim: 64, read_dim: 64, top_k: 4, bias_lr: 0.001}     # the memory of the prompt
+vbank:                                                 # the memory of the command crossed with the latent of the source
+  fields: {scene: 2, edit: 8, not: 4, note: 2}         # n-grams of each field: 16 n-grams x 4 keys x 2 heads = 128 candidates per token
+  keys: [fine, ahead, behind, frame]
+  heads: 2
+  table: 65536
+  seed: 0
+  row_dim: 64
+  read_dim: 64
+  top_k: 8
+  bias_lr: 0.001
+  coarse_bits: 6
+  fine_bits: 12
+  frame_bits: 3
+init: {weak_std: 0.02}
+effort:
+  default: medium
+  levels: {low: {outer: 1}, medium: {}, high: {outer: 3, inner: 4}, xhigh: {outer: 4, inner: 5}}
+blocks:
+  - {attn: null,                                                dw: {dilation: 1}, loops: 3,   # 1 local
+     shared: {hidden: 384}, ffn: {kind: swiglu,  hidden: 192, experts: 56, top_k: 4, min_new: 1, router_bias_lr: 0.001},
+     ssm: {rank: 128, state: 8}, memory: true,  vmemory: true,  ple: false, residual: mhc}
+  - {attn: null,                                                dw: {dilation: 2}, loops: 3,   # 2 local
+     shared: {hidden: 384}, ffn: {kind: swimglu, hidden: 192, experts: 56, top_k: 4, min_new: 1, router_bias_lr: 0.001},
+     ssm: {rank: 128, state: 8}, memory: true,  vmemory: true,  ple: true,  residual: static}
+  - {attn: {heads: 10, kv_heads: 2, head_dim: 128},             dw: {dilation: 4}, loops: 2,   # 3 attention, own K/V
+     shared: {hidden: 384}, ffn: {kind: swiglu,  hidden: 192, experts: 56, top_k: 4, min_new: 1, router_bias_lr: 0.001},
+     ssm: {rank: 128, state: 8}, memory: true,  vmemory: false, ple: false, residual: static}
+  - {attn: null,                                                dw: {dilation: 1}, loops: 3,   # 4 local
+     shared: {hidden: 384}, ffn: {kind: swimglu, hidden: 192, experts: 56, top_k: 4, min_new: 1, router_bias_lr: 0.001},
+     ssm: {rank: 128, state: 8}, memory: true,  vmemory: true,  ple: true,  residual: static}
+  - {attn: null,                                                dw: {dilation: 2}, loops: 3,   # 5 local
+     shared: {hidden: 384}, ffn: {kind: swiglu,  hidden: 192, experts: 56, top_k: 4, min_new: 1, router_bias_lr: 0.001},
+     ssm: {rank: 128, state: 8}, memory: true,  vmemory: false, ple: true,  residual: mhc}
+  - {attn: {heads: 10, kv_heads: 2, head_dim: 128, kv_from: 2}, dw: {dilation: 4}, loops: 2,   # 6 attention, K/V of block 3
+     shared: {hidden: 384}, ffn: {kind: swiglu,  hidden: 192, experts: 56, top_k: 4, min_new: 1, router_bias_lr: 0.001},
+     ssm: {rank: 128, state: 8}, memory: true,  vmemory: false, ple: false, residual: static}
+  - {attn: null,                                                dw: {dilation: 1}, loops: 4,   # 7 local
+     shared: {hidden: 384}, ffn: {kind: swimglu, hidden: 192, experts: 56, top_k: 4, min_new: 1, router_bias_lr: 0.001},
+     ssm: {rank: 128, state: 8}, memory: true,  vmemory: true,  ple: true,  residual: static}
+  - {attn: null,                                                dw: {dilation: 2}, loops: 4,   # 8 local
+     shared: {hidden: 384}, ffn: {kind: swiglu,  hidden: 192, experts: 56, top_k: 4, min_new: 1, router_bias_lr: 0.001},
+     ssm: {rank: 128, state: 8}, memory: true,  vmemory: false, ple: true,  residual: static}
+  - {attn: {heads: 10, kv_heads: 2, head_dim: 128},             dw: {dilation: 4}, loops: 2,   # 9 attention, own K/V
+     shared: {hidden: 384}, ffn: {kind: swiglu,  hidden: 192, experts: 56, top_k: 4, min_new: 1, router_bias_lr: 0.001},
+     ssm: {rank: 128, state: 8}, memory: true,  vmemory: false, ple: false, residual: mhc}
+  - {attn: null,                                                dw: {dilation: 1}, loops: 4,   # 10 local
+     shared: {hidden: 384}, ffn: {kind: swimglu, hidden: 192, experts: 56, top_k: 4, min_new: 1, router_bias_lr: 0.001},
+     ssm: {rank: 128, state: 8}, memory: true,  vmemory: true,  ple: true,  residual: static}
+  - {attn: null,                                                dw: {dilation: 2}, loops: 3,   # 11 local
+     shared: {hidden: 384}, ffn: {kind: swiglu,  hidden: 192, experts: 56, top_k: 4, min_new: 1, router_bias_lr: 0.001},
+     ssm: {rank: 128, state: 8}, memory: true,  vmemory: false, ple: true,  residual: static}
+  - {attn: {heads: 10, kv_heads: 2, head_dim: 128, kv_from: 8}, dw: {dilation: 4}, loops: 2,   # 12 attention, K/V of block 9
+     shared: {hidden: 384}, ffn: {kind: swiglu,  hidden: 192, experts: 56, top_k: 4, min_new: 1, router_bias_lr: 0.001},
+     ssm: {rank: 128, state: 8}, memory: true,  vmemory: false, ple: false, residual: static}
+  - {attn: null,                                                dw: {dilation: 1}, loops: 3,   # 13 local
+     shared: {hidden: 384}, ffn: {kind: swimglu, hidden: 192, experts: 56, top_k: 4, min_new: 1, router_bias_lr: 0.001},
+     ssm: {rank: 128, state: 8}, memory: true,  vmemory: true,  ple: true,  residual: static}
+  - {attn: {heads: 10, kv_heads: 2, head_dim: 128, kv_from: 8}, dw: {dilation: 1}, loops: 2,   # 14 attention, K/V of block 9
+     shared: {hidden: 384}, ffn: {kind: swiglu,  hidden: 192, experts: 56, top_k: 4, min_new: 1, router_bias_lr: 0.001},
+     ssm: {rank: 128, state: 8}, memory: true,  vmemory: false, ple: false, residual: mhc}
+flow: {steps: 28, sigma: {dist: logit_normal, mean: 0.0, std: 1.0}, noise: {beta: 1.0}}     # start noise: 0 white, else f^-beta
+
+# Defaults of train.py; a flag on the command line wins. Starting points, not tuned.
+train:
+  stage: base                                          # base | sft
+  optim: adamwqat                                      # adamw | muon | adamwqat (NVFP4 QAT)
+  steps: 200000
+  warmup: 3000
+  batch_size: 1
+  grad_accum: 32
+  crop: [512, 288]                                     # the training crop in pixels, a multiple of 16
+  lr: 2.0e-4
+  weight_decay: 0.01
+  clip: 1.0
+  empty_rate: {scene: 0.5, not: 0.5, note: 0.5}        # the share of examples with the field empty
+  loss: {fm: 1.0, color: {lab: 0.5, de: 0.5, stats: 0.25, sigma_cut: 0.5}, stat_head: 0.1, align: 0.1,
+         anchor: {weight: 1.0, color: 1.0, position: 1.0}}   # anchors of the target: the loss holds its detail (docs/math.md §12), 0 is off
+  checkpoint: block                                    # gradient checkpointing: block | none
+  effort_mix: {low: 1, medium: 3, high: 2}             # every step draws an effort, so the iterations of `high` are trained and not extrapolated
+  validation_fraction: 0.02
+  eval_every: 1000
+  log_every: 25
+  seed: 42
+  vae: data/models/FLUX.2-klein-4B                     # a folder (python fetch.py train) or a hub id; null: the hub id of the default. Also: radio, tokenizer, dataset, out (the run folder)
+  radio: data/models/C-RADIOv4-SO400M
+  trust_remote_code: false                             # C-RADIO runs the code of its repository: set true in your copy after reading it (or pass --trust-remote-code)

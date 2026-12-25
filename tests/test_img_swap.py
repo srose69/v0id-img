@@ -12,6 +12,18 @@ from training.imgswap import Parked, Turn
 from .test_img_sft import tiny  # noqa: F401  (the fixture)
 
 
+def test_parked_weights_wait_as_half_and_are_given_as_float():
+    layer = nn.Linear(8, 4)
+    reference = layer.weight.detach().clone()
+    parked = Parked(layer, store=torch.float16, run=torch.float32)
+    assert layer.weight.dtype == torch.float16 and parked.nbytes == (8 * 4 + 4) * 2                                  # half of the bytes to keep and to copy
+    with parked.on('cpu'):
+        assert layer.weight.dtype == torch.float32 and layer.bias.dtype == torch.float32
+        assert torch.equal(layer.weight, reference.half().float())                                                   # the weights are the half ones, computed in float
+        assert layer(torch.ones(2, 8)).dtype == torch.float32
+    assert layer.weight.dtype == torch.float16
+
+
 def test_the_turn_lets_one_in_at_a_time_in_the_order_of_asking():
     turn, inside, order, errors = Turn(), [0], [], []
 
@@ -89,7 +101,7 @@ def test_the_builder_takes_the_turn_for_what_it_does_on_the_card(tiny):
     original = builder.turn
     builder.turn = counting
     try:
-        stream = S.SftStream(tiny['manifest'], builder, validation_fraction=0.2, pool=6, rotate=2, batch_size=3, seed=1, lookahead=4, log=None)
+        stream = S.SftStream(tiny['dataset'], builder, pool=6, rotate=2, batch_size=3, seed=1, lookahead=4, log=None)
         stream.build(0)                                                    # the source of the record at the position 0 and then the record itself
     finally:
         builder.turn = original

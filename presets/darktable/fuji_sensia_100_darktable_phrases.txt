@@ -1,0 +1,26 @@
+# The look of the film Fuji Sensia 100 (slide film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into fuji_sensia_100_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Fuji Sensia 100
+Fuji Sensia 100 film look
+shot on Fuji Sensia 100
+make it look like Fuji Sensia 100, a slide film
+[ru]
+Fuji Sensia 100
+плёнка Fuji Sensia 100
+снято на Fuji Sensia 100
+сделай как на Fuji Sensia 100, слайд-плёнка
+[es]
+Fuji Sensia 100
+aspecto de película Fuji Sensia 100
+fotografiado con Fuji Sensia 100
+que parezca Fuji Sensia 100, película de diapositivas
+[de]
+Fuji Sensia 100
+Fuji Sensia 100-Filmlook
+aufgenommen auf Fuji Sensia 100
+lass es wie Fuji Sensia 100 aussehen, ein Diafilm
+[fr]
+Fuji Sensia 100
+look pellicule Fuji Sensia 100
+photographié sur Fuji Sensia 100
+donne l'aspect de Fuji Sensia 100, une pellicule diapositive

@@ -1,0 +1,2 @@
+darktable-cli {src} presets/darktable/kodak_colorplus_200_darktable.xmp {dst} --core --configdir {tmp}/dt --library :memory:
+timeout: 180

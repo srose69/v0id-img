@@ -1,0 +1,26 @@
+# What a person would say for this look, a phrase a line. The lines before the first [xx] are English; [ru], [es], [de], [fr] start the phrases of another language (any two letters will do).
+# The first phrase of each language is its short name (the texts that blend two presets use it). Say what the look is, not what the numbers are.
+high key brightness
+very bright, almost glowing
+brighten it a lot with soft, bright shadows
+overexposed airy style
+[ru]
+очень светлый кадр
+ярко, почти светится
+сильно осветли, тени мягкие и светлые
+светлый засвеченный воздушный стиль
+[es]
+mucha luminosidad
+muy brillante, casi resplandeciente
+aclara mucho con sombras suaves y luminosas
+estilo aireado y sobreexpuesto
+[de]
+sehr hell, High-Key
+sehr hell, fast leuchtend
+stark aufhellen, mit weichen, hellen Schatten
+überbelichteter, luftiger Stil
+[fr]
+très lumineux
+très clair, presque rayonnant
+éclaircis beaucoup, avec des ombres douces et claires
+style aérien et surexposé

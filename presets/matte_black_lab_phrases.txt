@@ -1,0 +1,26 @@
+# What a person would say for this look, a phrase a line. The lines before the first [xx] are English; [ru], [es], [de], [fr] start the phrases of another language (any two letters will do).
+# The first phrase of each language is its short name (the texts that blend two presets use it). Say what the look is, not what the numbers are.
+matte blacks
+lifted blacks, flat modern look
+raise the shadows so blacks turn grey and soft
+a matte finish without deep blacks
+[ru]
+матовые чёрные
+поднятые чёрные, плоский современный вид
+подними тени, чтобы чёрные стали серыми и мягкими
+матовая обработка без глубокого чёрного
+[es]
+negros mate
+negros elevados, aspecto plano y moderno
+sube las sombras para que los negros se vuelvan grises y suaves
+un acabado mate sin negros profundos
+[de]
+matte Schwarztöne
+angehobene Schwarztöne, flacher moderner Look
+Schatten anheben, damit das Schwarz grau und weich wird
+ein matter Look ohne tiefes Schwarz
+[fr]
+noirs mats
+noirs relevés, rendu plat et moderne
+relève les ombres pour que les noirs deviennent gris et doux
+une finition mate sans noirs profonds

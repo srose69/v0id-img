@@ -1,0 +1,1 @@
+convert {src} -unsharp 0x1.2+1.5 -sigmoidal-contrast 2,50% -depth 8 {dst}

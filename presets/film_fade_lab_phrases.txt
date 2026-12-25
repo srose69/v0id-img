@@ -1,0 +1,32 @@
+# What a person would say for this look, a phrase a line. The lines before the first [xx] are English; [ru], [es], [de], [fr] start the phrases of another language (any two letters will do).
+# The first phrase of each language is its short name (the texts that blend two presets use it). Say what the look is, not what the numbers are.
+faded film
+faded vintage film look
+old film stock: washed-out blacks, visible grain, a hint of warmth
+retro analog photo feel
+vintage photo with lifted blacks and grain
+like a scan of an old print
+[ru]
+выцветшая плёнка
+выцветшая плёнка с зерном
+ретро-плёнка: блёклые тени, зерно, чуть теплее
+ощущение старой аналоговой фотографии
+винтажный снимок с поднятыми чёрными и зерном
+[es]
+película desvanecida
+aspecto de película antigua desvaída
+película vieja: negros lavados, grano visible, un toque de calidez
+sensación de foto analógica retro
+foto vintage con negros elevados y grano
+[de]
+verblasster Film
+verblasster Vintage-Filmlook
+alter Film: ausgewaschene Schwarztöne, sichtbares Korn, ein Hauch Wärme
+Retro-Look wie analoge Fotografie
+Vintage-Foto mit angehobenen Schwarztönen und Korn
+[fr]
+pellicule délavée
+look pellicule vintage délavée
+vieille pellicule : noirs délavés, grain visible, une touche de chaleur
+ambiance photo argentique rétro
+photo vintage aux noirs relevés et au grain marqué

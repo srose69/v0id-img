@@ -1,0 +1,26 @@
+# The look of the film Fuji Fortia SP 50 (slide film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into fuji_fortia_sp_50_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Fuji Fortia SP 50
+Fuji Fortia SP 50 film look
+shot on Fuji Fortia SP 50
+make it look like Fuji Fortia SP 50, a slide film
+[ru]
+Fuji Fortia SP 50
+плёнка Fuji Fortia SP 50
+снято на Fuji Fortia SP 50
+сделай как на Fuji Fortia SP 50, слайд-плёнка
+[es]
+Fuji Fortia SP 50
+aspecto de película Fuji Fortia SP 50
+fotografiado con Fuji Fortia SP 50
+que parezca Fuji Fortia SP 50, película de diapositivas
+[de]
+Fuji Fortia SP 50
+Fuji Fortia SP 50-Filmlook
+aufgenommen auf Fuji Fortia SP 50
+lass es wie Fuji Fortia SP 50 aussehen, ein Diafilm
+[fr]
+Fuji Fortia SP 50
+look pellicule Fuji Fortia SP 50
+photographié sur Fuji Fortia SP 50
+donne l'aspect de Fuji Fortia SP 50, une pellicule diapositive

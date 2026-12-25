@@ -1,0 +1,26 @@
+# The look of the film Kodak Portra 800 (colour negative film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into kodak_portra_800_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Kodak Portra 800
+Kodak Portra 800 film look
+shot on Kodak Portra 800
+make it look like Kodak Portra 800, a colour negative film
+[ru]
+Kodak Portra 800
+плёнка Kodak Portra 800
+снято на Kodak Portra 800
+сделай как на Kodak Portra 800, цветная негативная плёнка
+[es]
+Kodak Portra 800
+aspecto de película Kodak Portra 800
+fotografiado con Kodak Portra 800
+que parezca Kodak Portra 800, película negativa en color
+[de]
+Kodak Portra 800
+Kodak Portra 800-Filmlook
+aufgenommen auf Kodak Portra 800
+lass es wie Kodak Portra 800 aussehen, ein Farbnegativfilm
+[fr]
+Kodak Portra 800
+look pellicule Kodak Portra 800
+photographié sur Kodak Portra 800
+donne l'aspect de Kodak Portra 800, une pellicule négative couleur

@@ -1,0 +1,26 @@
+# The same look as sepia_lab, made by darktable with the style sepia_darktable.xmp (modules of darktable 4.6 with their parameters). Put this folder next to presets/ to build a dataset that has both.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+sepia
+old brown-toned photograph
+make it look like an antique sepia print
+warm brownish monochrome with faded edges
+[ru]
+сепия
+старая фотография в коричневых тонах
+сделай как старинный снимок в сепии
+тёплый коричневатый монохром с выцветшими краями
+[es]
+sepia
+fotografía antigua en tonos marrones
+que parezca una copia antigua en sepia
+monocromo marrón cálido con bordes desvaídos
+[de]
+Sepia
+altes Foto in Brauntönen
+lass es wie einen antiken Sepia-Abzug aussehen
+warmes bräunliches Monochrom mit verblassten Rändern
+[fr]
+sépia
+vieille photographie aux tons bruns
+donne l'aspect d'un tirage ancien en sépia
+monochrome brun chaud aux bords délavés

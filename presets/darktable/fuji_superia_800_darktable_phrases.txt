@@ -1,0 +1,26 @@
+# The look of the film Fuji Superia 800 (colour negative film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into fuji_superia_800_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Fuji Superia 800
+Fuji Superia 800 film look
+shot on Fuji Superia 800
+make it look like Fuji Superia 800, a colour negative film
+[ru]
+Fuji Superia 800
+плёнка Fuji Superia 800
+снято на Fuji Superia 800
+сделай как на Fuji Superia 800, цветная негативная плёнка
+[es]
+Fuji Superia 800
+aspecto de película Fuji Superia 800
+fotografiado con Fuji Superia 800
+que parezca Fuji Superia 800, película negativa en color
+[de]
+Fuji Superia 800
+Fuji Superia 800-Filmlook
+aufgenommen auf Fuji Superia 800
+lass es wie Fuji Superia 800 aussehen, ein Farbnegativfilm
+[fr]
+Fuji Superia 800
+look pellicule Fuji Superia 800
+photographié sur Fuji Superia 800
+donne l'aspect de Fuji Superia 800, une pellicule négative couleur

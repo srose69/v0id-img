@@ -1,0 +1,26 @@
+# What a person would say for this look, a phrase a line. The lines before the first [xx] are English; [ru], [es], [de], [fr] start the phrases of another language (any two letters will do).
+# The first phrase of each language is its short name (the texts that blend two presets use it). Say what the look is, not what the numbers are.
+punchy hdr look
+strong contrast, rich colours and crisp detail
+an intense hdr-style grade
+make it hit hard: sharp, saturated and contrasty
+[ru]
+мощный HDR
+сильный контраст, насыщенные цвета и чёткие детали
+интенсивная обработка в стиле HDR
+сделай ударно: резко, сочно и контрастно
+[es]
+aspecto HDR intenso
+contraste fuerte, colores ricos y detalle nítido
+un etalonaje intenso al estilo HDR
+que impacte: nítido, saturado y contrastado
+[de]
+knackiger HDR-Look
+starker Kontrast, satte Farben und scharfe Details
+eine intensive Farbgebung im HDR-Stil
+lass es wirken: scharf, gesättigt und kontrastreich
+[fr]
+look HDR percutant
+fort contraste, couleurs riches et détails nets
+un étalonnage intense façon HDR
+fais-le claquer : net, saturé et contrasté

@@ -10,7 +10,7 @@ tokenizers>=0.23,<1.0     # 1.0 reworks the Python API (no Tokenizer.encode, no 
 pyyaml>=6.0
 
 # pictures and the two frozen networks around the trunk: the FLUX.2 VAE (diffusers) and C-RADIO (transformers, running the code of its repository: --trust-remote-code)
-pillow>=10
+pillow>=11.3              # reads the photos of a dataset: png jpg jpeg webp bmp tif, and avif (built into Pillow from 11.3)
 diffusers>=0.43
 transformers>=5.24
 timm>=1.0                 # the code of C-RADIO imports it
@@ -19,9 +19,17 @@ safetensors>=0.8
 huggingface_hub>=2.4      # fetch.py, and a VAE or C-RADIO named by hub id
 setuptools>=70; python_version >= "3.12"      # the code of C-RADIO imports distutils, which Python 3.12 no longer has
 
+# the dataset builder (python train.py --make-dataset): its `lab` backend, the exact teacher, is numpy and pillow, which are above: nothing else is needed for the built-in presets. Every other backend
+# of a preset is a program of the system, which pip does not install; install the ones whose presets you use (the builder names the program that a preset lacks, and the package):
+#   apt install imagemagick         the imagemagick backend (convert, or magick of version 7); presets/imagemagick/ needs it
+#   apt install ffmpeg              the ffmpeg backend (a .cube LUT through lut3d)
+#   apt install gmic                the gmic backend
+#   apt install darktable           the darktable backend (darktable-cli with an .xmp style)
+# a `script` backend runs whatever your command line runs.
+
 # optional
 # accelerate                    faster, lighter loading of the VAE and of C-RADIO (diffusers and transformers say so when it is missing)
 # nvfp4effma                    NVFP4 on cards without native FP4 (sm_50 and up): the GEMMs of the experts of an .srs at inference (kept at 4 bits on the card, --fp4 auto),
-#                               pack.py --dtype nvfp4, NVFP4 QAT. Without it the experts run on dense weights. github.com/srose69/nvfp4effma: a wheel is built for one torch and one CUDA
-# mlops-optimizers              --optim adamw on CUDA via mlops, --optim adamwqat (NVFP4 QAT; needs nvfp4effma)
+#                               pack.py --dtype nvfp4, NVFP4 QAT. Without it the experts run on dense weights. From https://github.com/srose69/nvfp4effma (a wheel is built for one torch and one CUDA)
+# mlops-optimizers              --optim adamw on CUDA via mlops, --optim adamwqat (NVFP4 QAT; needs nvfp4effma). From https://github.com/srose69/mlops (a wheel is built for one torch and one CUDA)
 # pyarrow>=25                   training/data.py: text datasets on .parquet and .arrow files

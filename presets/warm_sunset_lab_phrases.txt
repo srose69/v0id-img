@@ -1,0 +1,34 @@
+# What a person would say for this look, a phrase a line. The lines before the first [xx] are English; [ru], [es], [de], [fr] start the phrases of another language (any two letters will do).
+# The first phrase of each language is its short name (the texts that blend two presets use it). Say what the look is, not what the numbers are.
+warm sunset glow
+warm golden sunset look
+make it glow like the golden hour, richer colours and softly darkened corners
+warmer evening light, slightly punchier, with a gentle vignette
+golden hour warmth
+sunset tones: warm oranges and soft shadows
+bathe it in late afternoon sun
+[ru]
+тёплый закат
+тёплый закатный вид
+золотой час: теплее, чуть сочнее, мягкие тёмные края
+вечерний тёплый свет с мягкой виньеткой
+золотистое тепло заката
+сделай так, будто снято на закате
+[es]
+resplandor cálido de atardecer
+aspecto dorado de puesta de sol
+hora dorada: más cálido, colores más ricos y bordes suavemente oscuros
+luz cálida de la tarde con una viñeta suave
+tonos de atardecer, naranjas cálidos y sombras suaves
+[de]
+warmes Abendrot
+goldener Sonnenuntergangs-Look
+goldene Stunde: wärmer, sattere Farben und sanft abgedunkelte Ränder
+warmes Abendlicht mit leichter Vignette
+Sonnenuntergangsstimmung mit warmen Orangetönen
+[fr]
+lueur chaude de coucher de soleil
+look doré de fin de journée
+heure dorée : plus chaud, couleurs plus riches et bords doucement assombris
+lumière chaude du soir avec un léger vignettage
+tons de crépuscule, oranges chauds et ombres douces

@@ -29,10 +29,10 @@ class TextAttention(nn.Module):
 
 
 class BlockAttention(nn.Module):
-    """Q = RoPE(norm_q(W_q u)); K = [K_sink; norm_k(W_k P); RoPE(norm_k(W_k u))], V = [0; W_v P; W_v u]; one SDPA call without a mask;
+    """Q = RoPE(norm_q(W_q u)); K = [K_sink; norm_k(W_k P); RoPE(norm_k(W_k u))], V = [0; W_v P; W_v u]; one SDPA call whose mask takes the PAD positions of the prefix out;
     out = W_o(O * sigmoid(W_g u)). The prefix does not see the noisy tokens, so K/V of the prefix are computed once (``prefix_kv``).
-    K_sink has a zero value and takes probability without contributing; a PAD position of the prefix has its V zeroed and its key replaced
-    by the learned K_pad, so it behaves as a sink and no mask is needed.
+    K_sink has a zero value and takes probability without contributing; a PAD position of the prefix is not attended to at all (its score is -inf), so the attention to the command
+    is spread over the words and not over the padding.
     With ``kv_from`` the block owns no K/V: it has its own queries, gate and output only, and reads the K/V of an earlier block (the keys and values of the noisy
     tokens that block computed, RoPE applied, its sink key, and the K/V of the prefix): ``forward(..., source)``."""
     def __init__(self, dim, attn, eps):
@@ -49,20 +49,18 @@ class BlockAttention(nn.Module):
             self.v_proj = nn.Linear(dim, kv, bias=False)
             self.norm_k = RMSNorm(attn.head_dim, eps)
             self.k_sink = nn.Parameter(torch.randn(attn.kv_heads, attn.head_dim) * 0.02)
-            self.k_pad = nn.Parameter(torch.randn(attn.kv_heads, attn.head_dim) * 0.02)
 
     def prefix_kv(self, prefix, pad):
-        """prefix [B, Lp, d], pad [B, Lp] bool -> K, V [B, Hkv, Lp, head_dim] (no RoPE: the position in the text is already in P)."""
+        """prefix [B, Lp, d], pad [B, Lp] bool -> K, V [B, Hkv, Lp, head_dim] (no RoPE: the position in the text is already in P) and the bias of the scores [B, 1, 1, Lp]:
+        0, and -inf at the PAD positions."""
         b, n, _ = prefix.shape
         k = self.norm_k(self.k_proj(prefix).view(b, n, self.kv_heads, self.head_dim)).transpose(1, 2)
         v = self.v_proj(prefix).view(b, n, self.kv_heads, self.head_dim).transpose(1, 2)
-        mask = pad[:, None, :, None]
-        k = torch.where(mask, self.k_pad[None, :, None, :].to(k.dtype), k)
-        v = v.masked_fill(mask, 0.0)
-        return k, v
+        bias = torch.zeros(b, 1, 1, n, device=prefix.device, dtype=torch.float32).masked_fill(pad[:, None, None, :], float('-inf'))
+        return k, v, bias
 
     def forward(self, u, kv, cos, sin, source=None):
-        """u [B, N, d], kv the K/V of the prefix, source the (k, v, sink_k) of the block this one reads from (``kv_from``) or None
+        """u [B, N, d], kv the K/V and the bias of the prefix (``prefix_kv``), source the (k, v, sink_k) of the block this one reads from (``kv_from``) or None
         -> (out [B, N, d], (k, v, sink_k) of this block: what a block that reads from it needs)."""
         b, n, _ = u.shape
         q = self.norm_q(self.q_proj(u).view(b, n, self.heads, self.head_dim)).transpose(1, 2)
@@ -76,9 +74,10 @@ class BlockAttention(nn.Module):
             v = self.v_proj(u).view(b, n, self.kv_heads, self.head_dim).transpose(1, 2)
             k = apply_rope(k, cos, sin)
             sink_k = self.k_sink[None, :, None, :].expand(b, -1, 1, -1).to(k.dtype)
-        prefix_k, prefix_v = kv
+        prefix_k, prefix_v, prefix_bias = kv
         keys = torch.cat([sink_k, prefix_k.to(k.dtype), k], 2)
         values = torch.cat([torch.zeros_like(sink_k), prefix_v.to(v.dtype), v], 2)
-        out = sdpa(q, keys, values)
+        bias = torch.cat([prefix_bias.new_zeros(b, 1, 1, 1), prefix_bias, prefix_bias.new_zeros(b, 1, 1, n)], -1).to(q.dtype)          # the sink and the tokens of the picture are attended to
+        out = sdpa(q, keys, values, bias=bias)
         out = out.transpose(1, 2).reshape(b, n, -1) * torch.sigmoid(self.gate_proj(u))
         return self.o_proj(out), (k, v, sink_k)

@@ -1,0 +1,1 @@
+gmic {src} +blur 6 blend screen,0.4 o {dst}

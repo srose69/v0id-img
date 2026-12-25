@@ -1,0 +1,26 @@
+# The look of the film Ilford XP2 (black and white film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into ilford_xp2_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Ilford XP2
+Ilford XP2 film look
+shot on Ilford XP2
+make it look like Ilford XP2, a black and white film
+[ru]
+Ilford XP2
+плёнка Ilford XP2
+снято на Ilford XP2
+сделай как на Ilford XP2, чёрно-белая плёнка
+[es]
+Ilford XP2
+aspecto de película Ilford XP2
+fotografiado con Ilford XP2
+que parezca Ilford XP2, película en blanco y negro
+[de]
+Ilford XP2
+Ilford XP2-Filmlook
+aufgenommen auf Ilford XP2
+lass es wie Ilford XP2 aussehen, ein Schwarzweißfilm
+[fr]
+Ilford XP2
+look pellicule Ilford XP2
+photographié sur Ilford XP2
+donne l'aspect de Ilford XP2, une pellicule noir et blanc

@@ -1,0 +1,26 @@
+# The look of the film Fuji Pro 800Z (colour negative film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into fuji_pro_800z_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Fuji Pro 800Z
+Fuji Pro 800Z film look
+shot on Fuji Pro 800Z
+make it look like Fuji Pro 800Z, a colour negative film
+[ru]
+Fuji Pro 800Z
+плёнка Fuji Pro 800Z
+снято на Fuji Pro 800Z
+сделай как на Fuji Pro 800Z, цветная негативная плёнка
+[es]
+Fuji Pro 800Z
+aspecto de película Fuji Pro 800Z
+fotografiado con Fuji Pro 800Z
+que parezca Fuji Pro 800Z, película negativa en color
+[de]
+Fuji Pro 800Z
+Fuji Pro 800Z-Filmlook
+aufgenommen auf Fuji Pro 800Z
+lass es wie Fuji Pro 800Z aussehen, ein Farbnegativfilm
+[fr]
+Fuji Pro 800Z
+look pellicule Fuji Pro 800Z
+photographié sur Fuji Pro 800Z
+donne l'aspect de Fuji Pro 800Z, une pellicule négative couleur

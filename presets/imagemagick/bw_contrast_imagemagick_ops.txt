@@ -1,0 +1,3 @@
+# The operations of the look; ImageMagick has a command for saturation, contrast and exposure, so the command is made from them.
+saturation -1.0
+contrast 0.4

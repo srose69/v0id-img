@@ -68,7 +68,7 @@ class VisualBank(Balanced):
         super().__init__()
         self.cfg, self.channels = vbank, channels
         sizes = vbank_sizes(vbank)
-        self.rows = nn.Parameter(torch.randn(sum(sizes), vbank.row_dim) * 0.02)
+        self.rows = nn.Parameter(torch.randn(sum(sizes), vbank.row_dim))                            # unit rms, as the rows of the text bank
         self.init_balance(sum(sizes), vbank.bias_lr)
         offsets = np.concatenate([[0], np.cumsum(sizes)[:-1]]).astype(np.int64)
         drawn = np.random.default_rng(vbank.seed + 7919).integers(0, 1 << 62, size=(len(VBANK_KEYS), vbank.heads), dtype=np.int64)
@@ -142,15 +142,14 @@ class VisualBank(Balanced):
 
 class VisualReader(nn.Module):
     """The read of one block: q_i = W_q RMSNorm(u_i) + W_tq temb (the time enters the query directly, in the width of a row); a = <q_i, m_s / rms(m_s)> / sqrt(d_h); alpha = sigmoid(sign(a) sqrt(max(|a|, 1e-6)));
-    the top k of alpha + b over the candidates of the token; r_i = W_v (sum alpha m_s / sum alpha). W_v starts as weak noise: a slot that was never trained
-    (its row is the random start) then reads as nearly nothing into the experts."""
+    the top k of alpha + b over the candidates of the token; r_i = W_v (sum alpha m_s / sum alpha). The rows and W_v start at the usual scale of a table and of a linear layer, so the read is at a
+    scale that the experts can use from the first step (a read of about 0.3 against an input of 1)."""
     def __init__(self, dim, vbank, weak_std):
         super().__init__()
         self.top_k, self.row_dim = vbank.top_k, vbank.row_dim
         self.query_proj = nn.Linear(dim, vbank.row_dim, bias=False)
         self.time_proj = nn.Linear(dim, vbank.row_dim, bias=False)
         self.value_proj = nn.Linear(vbank.row_dim, vbank.read_dim, bias=False)
-        weak_(self.value_proj.weight, weak_std)
 
     def forward(self, u, temb, prep):
         """u [B, N, d], temb [B, d] -> [B, N, d_r]."""

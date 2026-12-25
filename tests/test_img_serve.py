@@ -106,7 +106,7 @@ def test_an_nvfp4_checkpoint_is_packed_as_nvfp4_and_loads_without_a_gpu(run, tmp
     pytest.importorskip('mlops.optim')
     from training import imgtrain
     out = tmp_path / 'qat'
-    imgtrain.main(['--config', CONFIG, '--cache', str(run['cache']), '--tokenizer', str(run['tok']), '--out', str(out), '--device', 'cuda', '--optim', 'adamwqat',
+    imgtrain.main(['--config', CONFIG, '--dataset', str(run['dataset']), '--tokenizer', str(run['tok']), '--out', str(out), '--device', 'cuda', '--optim', 'adamwqat',
                    '--steps', '4', '--warmup', '1', '--eval-every', '4', '--log-every', '2', '--batch-size', '2'])
     qat, dense = tmp_path / 'qat.srs', tmp_path / 'dense.srs'
     pack.main([str(out / 'last.pt'), '-o', str(qat)])
@@ -117,7 +117,9 @@ def test_an_nvfp4_checkpoint_is_packed_as_nvfp4_and_loads_without_a_gpu(run, tmp
     reference = EditSession.open(out / 'last.pt', 'cuda')
     from_bundle = EditSession.open(qat, 'cpu', kernels=False)
     assert np.abs(edit_with(from_bundle) - edit_with(reference)).mean() < 0.03
-    np.testing.assert_allclose(edit_with(from_bundle), edit_with(EditSession.open(dense, 'cpu', kernels=False)), atol=3e-4)      # both decode the same codes (the sums run in another order: a few pixels of a picture of 9216 values differ by 1e-4)
+    np.testing.assert_array_equal(edit_with(from_bundle), edit_with(EditSession.open(dense, 'cpu', kernels=False)))           # both decode the same codes into the same weights: the same picture, bit for bit
+    packed_weights, dense_weights = imgbundle.load(qat)[0].state_dict(), imgbundle.load(dense)[0].state_dict()
+    assert packed_weights.keys() == dense_weights.keys() and all(torch.equal(packed_weights[k], dense_weights[k]) for k in packed_weights)
 
 
 # ---------------------------------------------------------------------------------------------------------- the session

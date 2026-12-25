@@ -1,0 +1,1 @@
+gmic {src} sharpen 150 cut 0,255 o {dst}

@@ -1,0 +1,1 @@
+convert {src} -colorspace Gray -sigmoidal-contrast 7,50% -background black -vignette 0x60 -depth 8 {dst}

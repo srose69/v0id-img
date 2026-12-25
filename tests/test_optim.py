@@ -44,6 +44,29 @@ def test_adamw_decays_matrices_not_norms_and_lr_factor_scales_every_group():
     assert {g['lr'] for g in optimizer.param_groups} == {5e-4}
 
 
+def test_the_dense_part_has_the_epsilon_of_the_nvfp4_weights():
+    from training.optim import ADAM_EPS
+    optimizer = build_optimizer(toy(), 'adamw', torch.device('cpu'), 1e-3)
+    assert ADAM_EPS == 1e-12 and {g['eps'] for g in optimizer.param_groups} == {ADAM_EPS}
+
+
+@pytest.mark.parametrize('name', ['adamw', 'muon'])
+def test_what_is_a_table_or_a_coordinate_is_not_decayed_though_it_is_not_a_vector(name):
+    """The shift, scale and gate of a block, the embeddings of the round and the iteration, the phases of ToPE, the rows of the banks, the routers and the offsets of the experts have no weight
+    decay; the matrices around them still have."""
+    model = toy()
+    optimizer = build_optimizer(model, name, torch.device('cpu'), 1e-3, weight_decay=.1)
+    decays = {n: g['weight_decay'] for g in optimizer.param_groups for n in named(g, model)}
+    for free in ('blocks.0.delta', 'e_in', 'e_out', 'rot_in', 'rot_out', 'bank.rows', 'vbank.rows', 'blocks.0.moe.router_weight', 'blocks.0.moe.offset_scale', 'blocks.0.moe.offset_shift'):
+        if free in decays:
+            assert decays[free] == 0, free
+    assert {'blocks.0.delta', 'rot_out', 'bank.rows'} <= set(decays)
+    for matrix in ('embedding.weight', 'modulator.up.weight', 'stat_proj.weight', 'command_in.weight'):
+        if matrix in decays:
+            assert decays[matrix] == .1, matrix
+    assert decays['embedding.weight'] == .1 and decays['modulator.up.weight'] == .1
+
+
 @pytest.mark.parametrize('name', ['adamw', 'muon'])
 def test_a_step_changes_the_weights_and_keeps_them_finite(name):
     model = toy().train()
@@ -62,10 +85,18 @@ def test_adamwqat_needs_converted_layers():
         build_optimizer(toy(), 'adamwqat', torch.device('cpu'), 1e-3)
 
 
+def test_qat_takes_a_module_that_is_itself_an_expert_or_a_shared_expert_and_its_layers():
+    from training.imgrun import qat_include
+    for name in ('blocks.1.shared', 'blocks.1.shared.down_proj', 'blocks.1.moe.experts.0', 'blocks.1.moe.experts.3.up_proj', 'blocks.0.attn.q_proj', 'text_layers.0.mlp.up_proj'):
+        assert qat_include(name), name                                                         # a SwiMGLU shared expert has a weight of its own, which stays dense if only its layers are taken
+    for name in ('blocks.1.moe', 'blocks.1.moe.router_weight', 'blocks.1.reader.key_proj', 'noisy_in', 'head_mod', 'blocks.1.sharedx'):
+        assert not qat_include(name), name
+
+
 needs_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason='NVFP4 QAT needs CUDA')
 
 
-def toy_on_the_card(qat, grad_dtype=None):
+def toy_on_the_card(qat, grad_dtype=None, chunk=None):
     """The toy model on the card, its experts, shared experts and attention NVFP4 (QATLinear) when ``qat``, plus a fixed batch and a fixed target of the velocity."""
     from training.imgrun import qat_include
     from training.qat import convert_to_qat
@@ -73,7 +104,7 @@ def toy_on_the_card(qat, grad_dtype=None):
     cuda = torch.device('cuda')
     model = toy()
     if qat:
-        convert_to_qat(model, cuda, include=qat_include, grad_dtype=grad_dtype)
+        convert_to_qat(model, cuda, include=qat_include, grad_dtype=grad_dtype, backward_chunk_rows=chunk)
     model = model.to(cuda).train()
     batch = {k: v.to(cuda) for k, v in make_batch(model.cfg).items()}
     torch.manual_seed(1)
@@ -163,3 +194,59 @@ def test_adamwqat_state_goes_through_a_checkpoint():
     ((run(other, batch).velocities[-1][1].float() - target).pow(2).mean()).backward()
     restored.step()
     assert all(torch.isfinite(v).all() for v in other.state_dict().values() if v.is_floating_point())
+
+
+def qat_gradients(chunk, grad_dtype=None):
+    """The gradients of the NVFP4 weights of the toy model after one backward (the float32 ones, or the FP8 ones decoded)."""
+    from .test_img_model import run
+    model, batch, target = toy_on_the_card(qat=True, grad_dtype=grad_dtype, chunk=chunk)
+    (run(model, batch).velocities[-1][1].float() - target).pow(2).mean().backward()
+    out = {}
+    for name, p in model.named_parameters():
+        if getattr(p, '_mlops_qat', False):
+            out[name] = p.grad.clone() if p.grad is not None else p.grad_fp8[0].float() * p.grad_fp8[1]
+    return out
+
+
+@needs_cuda
+@pytest.mark.parametrize('grad_dtype,tolerance', [(None, 1e-4), (torch.float8_e5m2, 0.05)])
+def test_a_backward_in_chunks_of_rows_gives_the_gradients_of_the_whole_one(grad_dtype, tolerance):
+    whole, chunked = qat_gradients(None, grad_dtype), qat_gradients(16, grad_dtype)
+    assert whole.keys() == chunked.keys() and len(whole) > 10
+    for name, gradient in whole.items():
+        relative = float((gradient - chunked[name]).norm() / gradient.norm().clamp_min(1e-30))
+        assert relative < tolerance, (name, relative)
+
+
+@needs_cuda
+def test_the_chunk_of_the_backward_reaches_every_nvfp4_layer_and_is_checked():
+    from mlops.optim import QATLinear
+    for chunk in (16, 'auto'):
+        model, _, _ = toy_on_the_card(qat=True, chunk=chunk)
+        rows = {m.backward_chunk_rows for m in model.modules() if isinstance(m, QATLinear)}
+        assert len(rows) >= 1 and all(isinstance(r, int) and r >= 1 for r in rows)
+    model, _, _ = toy_on_the_card(qat=True)
+    assert {m.backward_chunk_rows for m in model.modules() if isinstance(m, QATLinear)} == {None}
+    with pytest.raises(ValueError, match='backward_chunk_rows'):
+        toy_on_the_card(qat=True, chunk=0)
+
+
+@needs_cuda
+def test_the_backward_in_chunks_holds_a_few_rows_of_the_float32_weight_and_not_all_of_it():
+    from mlops.optim import QATLinear
+    out_features, in_features, rows = 8192, 2048, 128
+    peaks = {}
+    for chunk in (None, 64):
+        layer = QATLinear(in_features, out_features, device='cuda', grad_dtype=torch.float8_e5m2, backward_chunk_rows=chunk)      # with FP8 gradients what stays is a byte a value
+        x = torch.randn(rows, in_features, device='cuda', requires_grad=True)
+        y = layer(x)
+        torch.cuda.synchronize()
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats()
+        base = torch.cuda.memory_allocated()
+        y.square().mean().backward()
+        peaks[chunk] = torch.cuda.max_memory_allocated() - base
+        del layer, x, y
+    whole = out_features * in_features * 4                                                      # the float32 weight: 64 MiB
+    assert peaks[None] > whole                                                                  # the backward of the whole layer makes it
+    assert peaks[64] < 0.3 * peaks[None] and peaks[64] < whole / 2, peaks

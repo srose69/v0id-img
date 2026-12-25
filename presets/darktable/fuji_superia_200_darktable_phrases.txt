@@ -1,0 +1,26 @@
+# The look of the film Fuji Superia 200 (colour negative film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into fuji_superia_200_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Fuji Superia 200
+Fuji Superia 200 film look
+shot on Fuji Superia 200
+make it look like Fuji Superia 200, a colour negative film
+[ru]
+Fuji Superia 200
+плёнка Fuji Superia 200
+снято на Fuji Superia 200
+сделай как на Fuji Superia 200, цветная негативная плёнка
+[es]
+Fuji Superia 200
+aspecto de película Fuji Superia 200
+fotografiado con Fuji Superia 200
+que parezca Fuji Superia 200, película negativa en color
+[de]
+Fuji Superia 200
+Fuji Superia 200-Filmlook
+aufgenommen auf Fuji Superia 200
+lass es wie Fuji Superia 200 aussehen, ein Farbnegativfilm
+[fr]
+Fuji Superia 200
+look pellicule Fuji Superia 200
+photographié sur Fuji Superia 200
+donne l'aspect de Fuji Superia 200, une pellicule négative couleur

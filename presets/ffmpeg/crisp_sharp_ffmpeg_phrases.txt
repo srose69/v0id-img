@@ -1,0 +1,26 @@
+# The same look as crisp_sharp_lab, made by ffmpeg. Put this folder next to presets/ to build a dataset that has both.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+crisp and sharp
+make the details pop
+sharper edges and a touch more contrast
+clear, detailed and crisp
+[ru]
+чёткий и резкий
+подчеркни детали
+резче края и чуть больше контраста
+ясно, детально и чётко
+[es]
+nítido y definido
+haz que resalten los detalles
+bordes más nítidos y un poco más de contraste
+claro, detallado y definido
+[de]
+knackig scharf
+Details hervorheben
+schärfere Kanten und etwas mehr Kontrast
+klar, detailreich und scharf
+[fr]
+net et précis
+fais ressortir les détails
+contours plus nets et un peu plus de contraste
+clair, détaillé et précis

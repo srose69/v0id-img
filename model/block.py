@@ -8,7 +8,7 @@ from torch.nn import functional as F
 
 from .attention import BlockAttention
 from .bank import MemoryReader
-from .common import modulate, weak_
+from .common import exit_, modulate, weak_
 from .experts import make_expert
 from .moe import IterMoE
 from .residual import make_read, make_residual
@@ -30,7 +30,7 @@ class Modulator(nn.Module):
         self.dim, self.sets = dim, sets
         self.down = nn.Linear(dim, bottleneck)
         self.up = nn.Linear(bottleneck, sets * 3 * dim, bias=False)
-        weak_(self.up.weight, weak_std)
+        exit_(self.up.weight, weak_std)
 
     def forward(self, temb, index=None):
         """temb [B, d] -> [B, S, 3, d] (shift, scale, gate); index: one set only -> [B, 3, d]."""

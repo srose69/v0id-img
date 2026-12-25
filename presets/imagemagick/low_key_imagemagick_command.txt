@@ -1,0 +1,1 @@
+convert {src} -colorspace RGB -evaluate Multiply 0.66 -colorspace sRGB -sigmoidal-contrast 4,50% -background black -vignette 0x60 -depth 8 {dst}

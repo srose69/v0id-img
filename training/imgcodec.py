@@ -162,6 +162,16 @@ def make_codec(cfg, source=None, device='cpu', tiling=False, park=False):
 
 
 # ------------------------------------------------------------------------------------------------------------------ C-RADIO
+def fast_half(device):
+    """Whether the card computes in half faster than in float: the cards with tensor cores (compute capability 7 and up) and the two Pascal ones that run half at twice the rate of float
+    (6.0, 6.2). The others (a GTX 1080 is 6.1) run half far slower, and a model that is only stored in half is better computed in float."""
+    device = torch.device(device)
+    if device.type != 'cuda':
+        return False
+    major, minor = torch.cuda.get_device_capability(device)
+    return major >= 7 or (major, minor) in ((6, 0), (6, 2))
+
+
 class ToyRadio(nn.Module):
     """For the tests: the mean colour of every 16 x 16 patch through a fixed random linear map: [B, N, D] on the grid of the tokens."""
     def __init__(self, dim, seed=1):
@@ -190,21 +200,25 @@ class RadioFeatures(nn.Module):
     """C-RADIOv4-SO400M: the input is RGB in [0, 1] with the sides a multiple of 16 (no normalisation, no resize); the output
     ``spatial_features`` [B, T, D] on the same grid as the tokens of the VAE (patch 16). ``summary`` is not used.
     The model code comes from the hub repository (trust_remote_code): the caller decides that, see ``trust_remote_code``."""
-    def __init__(self, source=DEFAULT_RADIO, device='cpu', dtype=torch.float16, trust_remote_code=False, park=False):
+    def __init__(self, source=DEFAULT_RADIO, device='cpu', dtype=None, trust_remote_code=False, park=False):
+        """dtype: what it computes in; None: half on a card that has fast half arithmetic (``fast_half``), else float (on a card without it, such as a Pascal one, half is two and a half times slower).
+        A parked model waits in the RAM as half and is given to the card as ``dtype``."""
         super().__init__()
         if not trust_remote_code:
             raise ValueError('C-RADIO runs the code of its repository: pass trust_remote_code=True after reading it')
         from transformers import AutoModel
-        self.model = AutoModel.from_pretrained(source, trust_remote_code=True).to(device=device, dtype=dtype).eval().requires_grad_(False)
+        self.device = torch.device(device)
+        dtype = dtype or (torch.float16 if fast_half(self.device) else torch.float32)
+        parked = park and self.device.type == 'cuda'
+        self.model = AutoModel.from_pretrained(source, trust_remote_code=True).to(device='cpu' if parked else device, dtype=dtype).eval().requires_grad_(False)
         conditioner = getattr(getattr(self.model, 'radio_model', None), 'input_conditioner', None)
         if conditioner is not None and getattr(conditioner, 'dtype', None) is not None:
             conditioner.dtype = dtype                       # the conditioner casts its output to the dtype of the checkpoint (float32), not to that of the weights
         self.dtype = dtype
-        self.device = torch.device(device)
         self.parked = None
-        if park and self.device.type == 'cuda':
+        if parked:
             from .imgswap import Parked
-            self.parked = Parked(self.model)
+            self.parked = Parked(self.model, store=torch.float16 if dtype == torch.float32 else None, run=dtype)
 
     @torch.no_grad()
     def forward(self, image01):

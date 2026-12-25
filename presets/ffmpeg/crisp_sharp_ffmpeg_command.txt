@@ -1,0 +1,1 @@
+ffmpeg -y -v error -i {src} -vf "unsharp=5:5:1.2,eq=contrast=1.1" {dst}

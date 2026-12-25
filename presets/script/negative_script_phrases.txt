@@ -1,0 +1,26 @@
+# A look made by a script of your own (the backend `script` runs any command line); the command is in negative_script_command.txt. One phrase a line; the lines before the first [xx] are English.
+# The first phrase of each language is its short name (the texts that blend two presets use it).
+negative
+invert all the colours
+turn it into a photographic negative
+make dark things light and light things dark
+[ru]
+негатив
+инвертируй все цвета
+преврати в фотографический негатив
+тёмное сделай светлым, а светлое тёмным
+[es]
+negativo
+invierte todos los colores
+conviértelo en un negativo fotográfico
+haz que lo oscuro sea claro y lo claro oscuro
+[de]
+Negativ
+alle Farben invertieren
+in ein fotografisches Negativ verwandeln
+Dunkles hell und Helles dunkel machen
+[fr]
+négatif
+inverse toutes les couleurs
+transforme-le en négatif photographique
+rends le sombre clair et le clair sombre

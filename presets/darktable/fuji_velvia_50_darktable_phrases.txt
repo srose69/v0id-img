@@ -1,0 +1,26 @@
+# The look of the film Fuji Velvia 50 (slide film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into fuji_velvia_50_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Fuji Velvia 50
+Fuji Velvia 50 film look
+shot on Fuji Velvia 50
+make it look like Fuji Velvia 50, a slide film
+[ru]
+Fuji Velvia 50
+плёнка Fuji Velvia 50
+снято на Fuji Velvia 50
+сделай как на Fuji Velvia 50, слайд-плёнка
+[es]
+Fuji Velvia 50
+aspecto de película Fuji Velvia 50
+fotografiado con Fuji Velvia 50
+que parezca Fuji Velvia 50, película de diapositivas
+[de]
+Fuji Velvia 50
+Fuji Velvia 50-Filmlook
+aufgenommen auf Fuji Velvia 50
+lass es wie Fuji Velvia 50 aussehen, ein Diafilm
+[fr]
+Fuji Velvia 50
+look pellicule Fuji Velvia 50
+photographié sur Fuji Velvia 50
+donne l'aspect de Fuji Velvia 50, une pellicule diapositive

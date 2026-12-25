@@ -11,6 +11,16 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault('V0ID_KERNEL_DIR', str(ROOT / 'tests' / '.kernels'))
 
 from training import data as D  # noqa: E402
+from training import imgteacher as _teacher  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def keep_the_presets_of_the_teacher():
+    """What a test makes known to the teacher (``use``, reading a dataset) is forgotten after it."""
+    before = dict(_teacher.REGISTRY)
+    yield
+    _teacher.REGISTRY.clear()
+    _teacher.REGISTRY.update(before)
 
 
 @pytest.fixture

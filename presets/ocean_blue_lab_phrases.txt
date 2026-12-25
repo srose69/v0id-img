@@ -1,0 +1,26 @@
+# What a person would say for this look, a phrase a line. The lines before the first [xx] are English; [ru], [es], [de], [fr] start the phrases of another language (any two letters will do).
+# The first phrase of each language is its short name (the texts that blend two presets use it). Say what the look is, not what the numbers are.
+ocean blue
+deep cool blue sea tones
+cooler and bluer with richer colours
+a fresh sea breeze palette
+[ru]
+океанская синева
+глубокие холодные морские тона
+холоднее и синее, цвета насыщеннее
+свежая палитра морского бриза
+[es]
+azul océano
+tonos fríos y profundos de mar azul
+más frío y más azul con colores más ricos
+una paleta fresca de brisa marina
+[de]
+Ozeanblau
+tiefe kühle Meerestöne
+kühler und blauer mit satteren Farben
+eine frische Meeresbrise-Palette
+[fr]
+bleu océan
+tons marins bleus, froids et profonds
+plus froid et plus bleu avec des couleurs plus riches
+une palette fraîche de brise marine

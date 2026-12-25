@@ -1,0 +1,26 @@
+# The look of the film Ilford Delta 100 (black and white film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into ilford_delta_100_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Ilford Delta 100
+Ilford Delta 100 film look
+shot on Ilford Delta 100
+make it look like Ilford Delta 100, a black and white film
+[ru]
+Ilford Delta 100
+плёнка Ilford Delta 100
+снято на Ilford Delta 100
+сделай как на Ilford Delta 100, чёрно-белая плёнка
+[es]
+Ilford Delta 100
+aspecto de película Ilford Delta 100
+fotografiado con Ilford Delta 100
+que parezca Ilford Delta 100, película en blanco y negro
+[de]
+Ilford Delta 100
+Ilford Delta 100-Filmlook
+aufgenommen auf Ilford Delta 100
+lass es wie Ilford Delta 100 aussehen, ein Schwarzweißfilm
+[fr]
+Ilford Delta 100
+look pellicule Ilford Delta 100
+photographié sur Ilford Delta 100
+donne l'aspect de Ilford Delta 100, une pellicule noir et blanc

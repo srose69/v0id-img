@@ -1,0 +1,26 @@
+# The look of the film Kodak Kodakchrome 25 (slide film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into kodak_kodakchrome_25_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Kodak Kodakchrome 25
+Kodak Kodakchrome 25 film look
+shot on Kodak Kodakchrome 25
+make it look like Kodak Kodakchrome 25, a slide film
+[ru]
+Kodak Kodakchrome 25
+плёнка Kodak Kodakchrome 25
+снято на Kodak Kodakchrome 25
+сделай как на Kodak Kodakchrome 25, слайд-плёнка
+[es]
+Kodak Kodakchrome 25
+aspecto de película Kodak Kodakchrome 25
+fotografiado con Kodak Kodakchrome 25
+que parezca Kodak Kodakchrome 25, película de diapositivas
+[de]
+Kodak Kodakchrome 25
+Kodak Kodakchrome 25-Filmlook
+aufgenommen auf Kodak Kodakchrome 25
+lass es wie Kodak Kodakchrome 25 aussehen, ein Diafilm
+[fr]
+Kodak Kodakchrome 25
+look pellicule Kodak Kodakchrome 25
+photographié sur Kodak Kodakchrome 25
+donne l'aspect de Kodak Kodakchrome 25, une pellicule diapositive

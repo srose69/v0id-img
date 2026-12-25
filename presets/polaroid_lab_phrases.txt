@@ -1,0 +1,26 @@
+# What a person would say for this look, a phrase a line. The lines before the first [xx] are English; [ru], [es], [de], [fr] start the phrases of another language (any two letters will do).
+# The first phrase of each language is its short name (the texts that blend two presets use it). Say what the look is, not what the numbers are.
+instant photo
+polaroid look
+faded, slightly warm with soft corners like an instant print
+a snapshot from an old instant camera
+[ru]
+моментальное фото
+вид полароида
+выцветший, чуть тёплый, с мягкими краями как у мгновенного снимка
+снимок со старой мгновенной камеры
+[es]
+foto instantánea
+aspecto polaroid
+desvaído, algo cálido y con esquinas suaves como una copia instantánea
+una instantánea de una cámara antigua
+[de]
+Sofortbild
+Polaroid-Look
+verblasst, leicht warm und mit weichen Ecken wie ein Sofortbild
+ein Schnappschuss aus einer alten Sofortbildkamera
+[fr]
+photo instantanée
+look polaroid
+délavé, légèrement chaud et aux coins doux comme un tirage instantané
+un cliché d'un vieil appareil instantané

@@ -1,0 +1,31 @@
+# The same look as dramatic_lab, made by ffmpeg. Put this folder next to presets/ to build a dataset that has both.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+dramatic contrast
+dramatic moody look
+high contrast, crisp details and heavy dark corners
+make it gritty and intense, with slightly muted colours
+dark and moody, strong shadows
+[ru]
+драматичный контраст
+драматичный вид
+резче и контрастнее, сильная виньетка, цвета чуть приглушить
+мрачный и напряжённый стиль с сильными тенями
+жёсткий и суровый, с приглушёнными цветами
+[es]
+contraste dramático
+aspecto dramático y sombrío
+alto contraste, detalles nítidos y esquinas muy oscuras
+hazlo crudo e intenso, con colores algo apagados
+oscuro y melancólico, con sombras fuertes
+[de]
+dramatischer Kontrast
+dramatischer, düsterer Look
+hoher Kontrast, scharfe Details und stark abgedunkelte Ecken
+rau und intensiv, mit leicht gedämpften Farben
+dunkel und stimmungsvoll, kräftige Schatten
+[fr]
+contraste dramatique
+look dramatique et sombre
+fort contraste, détails nets et coins très sombres
+rends-le brut et intense, avec des couleurs un peu atténuées
+sombre et mélancolique, avec des ombres marquées

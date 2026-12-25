@@ -1,0 +1,2 @@
+darktable-cli {src} presets/darktable/kodak_portra_800_darktable.xmp {dst} --core --configdir {tmp}/dt --library :memory:
+timeout: 180

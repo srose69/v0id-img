@@ -6,7 +6,7 @@ import numpy as np
 import torch
 from tokenizers import Tokenizer
 
-from model import build_model, config_from_dict
+from model import build_model, stored_config
 from . import imgbundle
 from .imgcodec import is_hub_id
 from . import imgflow as FL
@@ -24,8 +24,9 @@ def save_checkpoint(path, payload):
 
 
 def qat_include(name):
-    """NVFP4 for the weights of the experts, the shared experts and the attention (the text layers' included); the rest stays dense."""
-    return any(part in f'.{name}' for part in ('.experts.', '.shared.', '.attn.', '.mlp.'))
+    """NVFP4 for the weights of the experts, the shared experts and the attention (the text layers' included); the rest stays dense. The name is taken with a dot on both sides, so a
+    module that is itself an expert or a shared expert (a SwiMGLU one has its own weight) is included as well as its layers."""
+    return any(part in f'.{name}.' for part in ('.experts.', '.shared.', '.attn.', '.mlp.'))
 
 
 def load_weights(model, state, device='cpu', strict=True):
@@ -35,6 +36,17 @@ def load_weights(model, state, device='cpu', strict=True):
         from .qat import convert_to_qat
         convert_to_qat(model, device, include=qat_include)
     return model, model.load_state_dict(state, strict=strict)
+
+
+def load_stored(model, state, device='cpu'):
+    """``load_weights`` of a stored model, strict, except for the weights that a model of an older form did not have (``model.model.LEGACY_ZERO``): those are zero, so the model
+    computes what the stored one did."""
+    from model.model import without_legacy, zero_legacy
+    model, result = load_weights(model, without_legacy(state), device, strict=False)
+    missing = zero_legacy(model, list(result.missing_keys))
+    if missing or result.unexpected_keys:
+        raise RuntimeError(f'the weights do not fit the config (missing {missing[:3]}, unexpected {list(result.unexpected_keys)[:3]})')
+    return model, result
 
 
 def load_checkpoint(path, device='cpu', kernels=True):
@@ -50,8 +62,8 @@ def load_checkpoint(path, device='cpu', kernels=True):
         payload = torch.load(path, map_location='cpu', weights_only=False)
         if payload.get('format') != FORMAT:
             raise ValueError(f"{path}: not a v0id-img checkpoint or bundle (format {payload.get('format')!r})")
-        cfg = config_from_dict(payload['config'])
-        model, _ = load_weights(build_model(cfg, radio_dim=payload.get('radio_dim')), payload['state'], device)
+        cfg = stored_config(payload['config'])
+        model, _ = load_stored(build_model(cfg, radio_dim=payload.get('radio_dim')), payload['state'], device)
         tokenizer = Tokenizer.from_str(payload['tokenizer_json'])
     model = model.to(device).eval()
     if kernels and torch.device(device).type == 'cuda':
@@ -113,7 +125,7 @@ def edit(model, cfg, codec, radio, tokenizer, hasher, image, fields, steps=None,
             return out.velocities[-1][1].float()
 
         generator = torch.Generator(device='cpu').manual_seed(seed)
-        noise = torch.randn(z_x.shape, generator=generator).to(device)
+        noise = FL.make_noise(z_x.shape, grid, cfg, generator=generator).to(device)
         sigmas = FL.sigma_schedule(steps, z_x.shape[1])
 
         def after_step(step, total, x, v, sigma):

@@ -1,0 +1,2 @@
+darktable-cli {src} presets/darktable/cinestill_50d_darktable.xmp {dst} --core --configdir {tmp}/dt --library :memory:
+timeout: 180

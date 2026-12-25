@@ -1,0 +1,26 @@
+# The look of the film Kodak Portra 400 (colour negative film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into kodak_portra_400_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Kodak Portra 400
+Kodak Portra 400 film look
+shot on Kodak Portra 400
+make it look like Kodak Portra 400, a colour negative film
+[ru]
+Kodak Portra 400
+плёнка Kodak Portra 400
+снято на Kodak Portra 400
+сделай как на Kodak Portra 400, цветная негативная плёнка
+[es]
+Kodak Portra 400
+aspecto de película Kodak Portra 400
+fotografiado con Kodak Portra 400
+que parezca Kodak Portra 400, película negativa en color
+[de]
+Kodak Portra 400
+Kodak Portra 400-Filmlook
+aufgenommen auf Kodak Portra 400
+lass es wie Kodak Portra 400 aussehen, ein Farbnegativfilm
+[fr]
+Kodak Portra 400
+look pellicule Kodak Portra 400
+photographié sur Kodak Portra 400
+donne l'aspect de Kodak Portra 400, une pellicule négative couleur

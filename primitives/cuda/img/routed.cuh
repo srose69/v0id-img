@@ -45,13 +45,35 @@ inline void gemm_nt_batched(cudaStream_t s, int batch, int M, int N, int K, cons
                              BlasType<T>::value, M, (long long)N * M, batch, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT);
 }
 
+// The buffers of the kernels are made on demand and kept (a buffer that is too small is made again, larger). A framework that caches the memory of the card (PyTorch) may have all
+// of it by then: the host gives ``oom_hook`` (``v0img_set_oom_hook``), which gives the cache back, and a buffer that cannot be made after that is a WorkspaceError, which the entry
+// points of the library return as cudaErrorMemoryAllocation (2), not a null pointer that a kernel would write to.
+using OomHook = void (*)();
+inline OomHook& oom_hook() {
+  static OomHook hook = nullptr;
+  return hook;
+}
+struct WorkspaceError {
+  size_t bytes;
+};
 struct Scratch {
   void* p = nullptr;
   size_t bytes = 0;
   void* get(size_t n) {
     if (n > bytes) {
       if (p) cudaFree(p);
-      cudaMalloc(&p, n);
+      p = nullptr, bytes = 0;
+      cudaError_t status = cudaMalloc(&p, n);
+      if (status != cudaSuccess && oom_hook()) {
+        cudaGetLastError();
+        oom_hook()();
+        status = cudaMalloc(&p, n);
+      }
+      if (status != cudaSuccess) {
+        cudaGetLastError();
+        p = nullptr;
+        throw WorkspaceError{n};
+      }
       bytes = n;
     }
     return p;

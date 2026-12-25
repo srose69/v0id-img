@@ -1,0 +1,26 @@
+# The look of the film Agfa Vista 200 (colour negative film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into agfa_vista_200_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Agfa Vista 200
+Agfa Vista 200 film look
+shot on Agfa Vista 200
+make it look like Agfa Vista 200, a colour negative film
+[ru]
+Agfa Vista 200
+плёнка Agfa Vista 200
+снято на Agfa Vista 200
+сделай как на Agfa Vista 200, цветная негативная плёнка
+[es]
+Agfa Vista 200
+aspecto de película Agfa Vista 200
+fotografiado con Agfa Vista 200
+que parezca Agfa Vista 200, película negativa en color
+[de]
+Agfa Vista 200
+Agfa Vista 200-Filmlook
+aufgenommen auf Agfa Vista 200
+lass es wie Agfa Vista 200 aussehen, ein Farbnegativfilm
+[fr]
+Agfa Vista 200
+look pellicule Agfa Vista 200
+photographié sur Agfa Vista 200
+donne l'aspect de Agfa Vista 200, une pellicule négative couleur

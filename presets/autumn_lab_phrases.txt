@@ -1,0 +1,26 @@
+# What a person would say for this look, a phrase a line. The lines before the first [xx] are English; [ru], [es], [de], [fr] start the phrases of another language (any two letters will do).
+# The first phrase of each language is its short name (the texts that blend two presets use it). Say what the look is, not what the numbers are.
+autumn colours
+warm fall tones, oranges and reds
+cosy autumn look with richer warm colours
+the colours of falling leaves
+[ru]
+осенние цвета
+тёплые осенние тона, оранжевый и красный
+уютная осень с более насыщенными тёплыми цветами
+цвета опадающих листьев
+[es]
+colores de otoño
+tonos cálidos de otoño, naranjas y rojos
+aspecto otoñal acogedor con colores cálidos más ricos
+los colores de las hojas que caen
+[de]
+Herbstfarben
+warme Herbsttöne, Orange und Rot
+gemütlicher Herbstlook mit satteren warmen Farben
+die Farben fallender Blätter
+[fr]
+couleurs d'automne
+tons chauds d'automne, oranges et rouges
+look automnal chaleureux aux couleurs chaudes plus riches
+les couleurs des feuilles qui tombent

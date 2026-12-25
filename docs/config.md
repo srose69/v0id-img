@@ -22,15 +22,15 @@ mathematics of the kernels in [math.md](math.md).
 | `prompt` | see below | |
 | `residual` | `{type: plain, streams: 4, sinkhorn_iters: 20}` | how a sublayer is added to the state, see below |
 | `ple` | null | `{dim: 128}`: per-layer embeddings, see below; `null` switches them off |
-| `text_layers` | `{count: 2, heads: 6, kv_heads: 2, hidden: 512, ple: true}` | causal GQA and a dense SwiGLU, `head_dim = dim / heads`; `ple`: the layers read their per-layer embedding (when `ple` is set) |
+| `text_layers` | `{count: 2, heads: 6, kv_heads: 2, hidden: 512, ple: true}` | the text part, a small causal GQA transformer with a dense SwiGLU, `head_dim = dim / heads`, initialised as one ([math.md](math.md) §1.2); the ladder gives it 4 to 6 layers and an mlp of about `8/3 dim` (a multiple of 64, for NVFP4); `ple`: the layers read their per-layer embedding (when `ple` is set) |
 | `modulator` | `{bottleneck: 128}` | the shared modulator `Linear(d -> 128) -> Linear(128 -> 3 S d)`, `S = 4 + max loops` sets |
 | `loops` | 1 | the outer loop: an integer or `{train, infer}`; `infer` defaults to `train` |
 | `deep_supervision` | true | a head and a flow loss after every outer iteration in training |
 | `bank` | null | the n-gram bank of the text, see below; `null` switches memory off |
 | `vbank` | null | the visual bank, see below; `null` switches it off |
-| `init` | `{weak_std: 0.02, gate_std: 0.1}` | `weak_std`: the scale of the weak noise that replaces zeros (the exits); `gate_std`: where the gates of the sublayers start |
+| `init` | `{weak_std: 0.02, gate_std: 0.1}` | `weak_std`: the scale of the weak noise that replaces zeros: absolute for the exits of the modulation and of the command (`N(0, weak_std²)`), divided by `√fan_in` for the head, the SSM, the offsets and the PLE norm ([math.md](math.md) §13); `gate_std`: where the gates of the sublayers start |
 | `blocks` | required | a non-empty list, see below |
-| `flow` | `{steps: 28, sigma: {dist: logit_normal, mean: 0.0, std: 1.0}}` | sampler steps; the distribution of sigma in training |
+| `flow` | `{steps: 28, sigma: {dist: logit_normal, mean: 0.0, std: 1.0}, noise: {beta: 1.0}}` | sampler steps; the distribution of sigma in training; the spectrum of the start noise |
 
 ## `prompt`
 
@@ -101,7 +101,7 @@ The addressing is that of deepseek-ai/Engram for one layer (see the tests agains
 
 A second memory, separate from `bank`: its slots are addressed by the n-grams of the command crossed with codes of the latent of the source token, so a row stores a
 hint for "this command on this content". The codes are the signs of the principal components of the latent (found once from the first `train.vbank_fit` samples of
-the cache at the start of training and kept in the checkpoint). A token has up to four keys (`keys`): `fine`, its fine code; `ahead`, its coarse code with those of its
+the dataset at the start of training and kept in the checkpoint). A token has up to four keys (`keys`): `fine`, its fine code; `ahead`, its coarse code with those of its
 right and lower neighbours; `behind`, with those of its left and upper neighbours; `frame`, its coarse code with the code of the whole frame. The whole construction (the n-grams of the command, the codes, the keys, the slots, the read, the balancing) is written out in
 [math.md](math.md), section 6 (VGRAM).
 
@@ -147,6 +147,13 @@ Iterations beyond the trained ones (`infer > train`) reuse the iteration embeddi
 `steps` of the Euler sampler (the schedule of FLUX.2: `linspace(1, 1/steps, steps)` shifted by `mu` of `compute_empirical_mu`); `sigma` of
 training: `logit_normal` with `mean`, `std > 0`.
 
+| key | default | |
+|---|---|---|
+| `noise.beta` | 1.0 | the start noise of the flow, in training and in the sampler, has the amplitude spectrum `f^-beta` over the grid of the latents of the VAE (power `f^-2 beta`), 0 to 3, always unit variance and Gaussian. 0 is white noise (`torch.randn`); 0.75 correlates a latent pixel with its neighbour at about 0.5, 1 at about 0.8 (0.73 on the grid of a 512 x 288 crop). A field for every channel on its own. `train.py --noise-beta B` sets it for one run without editing the YAML. [math.md](math.md) §11 |
+
+The default is coloured noise (1); `noise: {beta: 0.0}` or `--noise-beta 0` is white. `noise` is a key of the model, not of `train:`: it is kept in the checkpoint, so a model is sampled with the noise it was trained with
+(a checkpoint or a bundle without the key is read as 0: white noise).
+
 ## `train` (optional)
 
 Defaults of the flags of `train.py` (`training/imgtrain.py` for `arch: v0id-img`); a flag wins. Not part of the model: `load_config` drops it and it is not stored in checkpoints (the training
@@ -159,35 +166,58 @@ section used is stored next to the checkpoint). An unknown key is an error, also
 | `steps`, `warmup` | 10000, 200 | `0 <= warmup < steps` |
 | `batch_size`, `grad_accum` | 1, 4 | |
 | `crop` | `[512, 288]` | `[width, height]` of the training crop in pixels, multiples of 16 |
-| `lr`, `muon_lr`, `weight_decay`, `clip` | 3e-4, 0.02, 0.01, 1.0 | the learning rate decays with a cosine to 10% after the warmup |
-| `empty_rate` | `{scene: 0.5, not: 0.5, note: 0.5}` | `scene`: the share of examples whose caption is dropped in training; `not`, `note`: the share of programs without a negation or a strength (applied by `prepare`) |
-| `loss` | `{fm: 1.0, color: {lab: 0.5, de: 0.5, stats: 0.25, sigma_cut: 0.5, crop_tokens: 16}, stat_head: 0.1, align: 0.1}` | the coefficients of the losses |
+| `lr`, `muon_lr`, `weight_decay`, `clip` | 3e-4, 0.02, 0.01, 1.0 | the learning rate decays with a cosine to 10% after the warmup; weight decay is on the matrices of weights only (not on norms, biases, nor on the tables and coordinates stored as matrices: the shift, scale and gate of a block, the embeddings of the round and the iteration, the phases of ToPE, the rows of the banks, the routers and the offsets of the experts); the epsilon of Adam is 1e-12 |
+| `empty_rate` | `{scene: 0.5, not: 0.5, note: 0.5}` | `scene`: the share of examples whose caption is dropped in training; `not`, `note`: the share of programs without a negation or a strength (applied by `--make-dataset`) |
+| `loss` | `{fm: 1.0, color: {lab: 0.5, de: 0.5, stats: 0.25, sigma_cut: 0.5, crop_tokens: 16}, stat_head: 0.1, align: 0.1, anchor: {weight: 0.0, color: 0.0, position: 0.0, per_token: 6.0, radius: 4, coverage: 0.98, tolerance: 16.0}}` | the coefficients of the losses. `anchor` holds the detail of the target to the result; the shipped configs set its three coefficients to 1.0, and with none in the YAML they are 0 (off): its keys are in [`train.loss.anchor`](#trainlossanchor) below |
 | `checkpoint` | `block` | gradient checkpointing of the blocks: `block` or `none`. With `block` the dense weight that a SwiMGLU expert makes of its NVFP4 codes inside a call (and the four copies with the masks) is made again in the backward too, not kept for every expert of every iteration |
-| `qat_grad` | null | `adamwqat`: the gradient of an NVFP4 weight is float32 until the step (`null`) or FP8, `e5m2` or `e4m3`, a byte per value and a scale (a quarter of the memory of the gradients: 0.14 GiB less at 125M, summed over the micro-steps as float32 one layer at a time) |
-| `park_encoders` | true | with a manifest: C-RADIO and the encoder of the VAE (together about 0.9 GiB at 125M) wait in pinned RAM and are on the card only while they make a record; the card goes to the builder of the pool and to the step of training one at a time, in the order of asking. About 1 GiB less at the peak, about a tenth slower; `false` keeps them on the card |
+| `qat_grad` | null | `adamwqat`: the gradient of an NVFP4 weight is float32 until the step (`null`) or FP8, `e5m2` or `e4m3`, a byte per value and a scale (a quarter of the memory of the gradients; they are summed over the micro-steps as float32, one layer at a time) |
+| `qat_backward_chunk` | null | `adamwqat` (mlops-optimizers 0.4; `--qat-backward-chunk`): the backward of an NVFP4 layer makes at most this many rows of its float32 weight and gradient at a time (a number of rows, or `auto`: a chunk that fills half of the L2 of the card), so its scratch is rows x `in_features` and not the whole matrix; `null`: the whole matrix. It matters where one matrix is big (a layer of 8192 x 2048 with FP8 gradients takes under a third of the scratch with 64 rows); where an expert is a fraction of a megabyte (the smallest of the ladder) it does not change the peak of a step |
+| `park_encoders` | true | with a dataset: C-RADIO and the encoder of the VAE (together about 0.9 GiB) wait in pinned RAM and are on the card only while they make a record; the card goes to the builder of the pool and to the step of training one at a time, in the order of asking. About 1 GiB less at the peak, about a tenth slower; `false` keeps them on the card |
 | `effort_mix` | null | `{level: share}`: every step of training draws an effort by its share and runs the loops of that level, so the iterations beyond the trained ones are trained (e.g. `{low: 1, medium: 2, high: 1}`). The levels must be efforts of the model and not run fewer inner iterations than the blocks were configured for in training |
-| `cache_in_ram` | false | read the whole cache (both splits, as stored: fp16) into memory at the start instead of one `npz` per sample; about 1.3 MB per sample at 512 x 288 with C-RADIO features, so for sets that fit |
-| `prefetch` | 10 | on CUDA, `threads` workers make the next batches on the CPU (read the sample, ids, slots of the banks, hashes of the n-grams) and keep `prefetch` batches per worker ready in memory; 0: the loader default |
-| `vbank_fit` | 256 | the first samples of the cache whose source latents give the principal components of the visual bank (skipped when the checkpoint given by `--init` already has them) |
+| `vbank_fit` | 256 | the first training photos of the dataset whose source latents give the principal components of the visual bank (skipped when the checkpoint given by `--init` already has them) |
 | `kernels` | true | on CUDA the blocks run the training kernels (`primitives/cuda/train/`, `model/fused.py`): the same numbers, about twice as fast, less activation memory. Needs nvcc and sizes the kernels take (below); `false`: PyTorch |
-| `validation_fraction`, `eval_every`, `eval_examples`, `patience`, `log_every` | 0.02, 500, 64, 8, 25 | `validation_fraction`: the share of the photos for validation by the hash of each; used by `--split-val` (it moves them into `photos/val/`), by `--make-manifest` for a folder without `val/`, and by `--prepare`; a manifest records the split, so a run from it does not read this key. `eval_examples`: validation examples per evaluation (0 = all); `patience`: evaluations without an improvement of the flow loss before the run stops (0 = never) |
-| `seed`, `threads` | 42, 2 | |
+| `validation_fraction`, `eval_every`, `eval_examples`, `patience`, `log_every` | 0.02, 500, 64, 8, 25 | `validation_fraction`: the share of the photos for validation by the hash of each; used by `--make-dataset`; a dataset records the split, so a run from it does not read this key. `eval_examples`: validation examples per evaluation (0 = all); `patience`: evaluations without an improvement of the flow loss before the run stops (0 = never) |
+| `seed` | 42 | |
 | `vae`, `radio` | null | where the two frozen networks are: a folder (`python fetch.py train` makes `data/models/FLUX.2-klein-4B` and `data/models/C-RADIOv4-SO400M`) or a hub id; null takes the hub id of the default. A path that is not there says which `fetch.py` item to run. `--vae` and `--radio` win |
 | `trust_remote_code` | false | C-RADIO runs the code of its repository: `true` says you read it (`--trust-remote-code` and `--no-trust-remote-code` win). The shipped configs leave it `false` |
-| `presets` | null | a YAML file of your own presets, each a command that makes the target from the source (`--make-manifest`, `--prepare`; [guide.md](guide.md) "Your own presets"); a manifest keeps them |
-| `manifest`, `photos` | null | the sft data without pairs on disk: a manifest of `--make-manifest` (a hash, a program and prompts per record) replaces `cache`; `photos` is the folder of the photos when it is not where `manifest.sources.json` says |
-| `pool`, `rotate` | 100, 1 | with a manifest: records held in memory (the source, the teacher's result, their latents and features) and how many of them are replaced per batch; a record is drawn `batch_size / rotate` times on average, a larger `rotate` builds records that are never drawn |
-| `random_crop` | true | with a manifest: the training crop sits at a point of what the photo overflows it by, drawn from `(seed, position)` (a record that comes again in the next epoch shows another part of a photo that is not 16:9), not at the centre; the validation set is always cut at the centre. `false`: the centre. `--no-random-crop` |
-| `source_jitter` | 0.5 | with a manifest: the share of records whose source gets a mild random change of tone and colour (one to three of exposure ±1 EV, contrast ±0.4, saturation ±0.5, warmth ±0.5, tint ±0.4) before the program of the record is applied; the teacher then makes the target from the changed source, so it stays exact. Drawn from `(seed, position)`; the validation records are never changed. `0`: off. `--source-jitter` |
-| `prompt_noise` | 0.3 | with a manifest: the share of draws in which the command is typed differently (the case, a full stop or an exclamation mark, a polite or filler opening such as "please" or "пожалуйста"); what it says does not change. The vocabulary is trained on such variants too. Never in validation. `--prompt-noise` |
-| `cache`, `tokenizer` | null | the folder of `--prepare` and the file of `--build-tokenizer`, so that the modes need no flag for them |
+| `presets` | null | a folder of presets, or a list of folders (`<preset>_<backend>_phrases.txt`, with `_ops.txt` for the `lab` backend or `_command.txt` for a program; `--make-dataset`, `--build-tokenizer`; [guide.md](guide.md) "Presets"); null: `presets/`, the looks of the `lab` backend (`presets presets/*/` adds the programs). A dataset keeps its presets |
+| `dataset` | null | the data, without pairs on disk: a dataset of `--make-dataset` (its folder or its `dataset.jsonl`: a hash, a program and prompts per record, the photos in `data/` beside it); training and `--evaluate` read it |
+| `pool`, `rotate` | 100, 1 | with a dataset: records held in memory (the source, the teacher's result, their latents and features) and how many of them are replaced per batch; a record is drawn `batch_size / rotate` times on average, a larger `rotate` builds records that are never drawn |
+| `workers` | 4 | the threads that make the records of the pool (`--workers`): the teacher and the programs of the presets (darktable, ffmpeg, ...) run side by side, the encoders of the VAE and of C-RADIO take the card one at a time. The batches are the same for any number. A record costs a pass of C-RADIO and two of the encoder of the VAE on the card, so the threads help only with the programs of the presets; C-RADIO computes in half on a card with fast half arithmetic and in float on the others (a GTX 1080: 240 ms against 580), waiting in the RAM as half either way. The target of an identity record is the latents of its source, with no second pass of the VAE |
+| `random_crop` | true | with a dataset: the training crop sits at a point of what the photo overflows it by, drawn from `(seed, position)` (a record that comes again in the next epoch shows another part of a photo that is not 16:9), not at the centre; the validation set is always cut at the centre. `false`: the centre. `--no-random-crop` |
+| `source_jitter` | 0.5 | with a dataset: the share of records whose source gets a mild random change of tone and colour (one to three of exposure ±1 EV, contrast ±0.4, saturation ±0.5, warmth ±0.5, tint ±0.4) before the program of the record is applied; the teacher then makes the target from the changed source, so it stays exact. Drawn from `(seed, position)`; the validation records are never changed. `0`: off. `--source-jitter` |
+| `prompt_noise` | 0.3 | with a dataset: the share of draws in which the command is typed differently (the case, a full stop or an exclamation mark, a polite or filler opening such as "please" or "пожалуйста"); what it says does not change. The vocabulary is trained on such variants too. Never in validation. `--prompt-noise` |
+| `tokenizer` | null | the file of `--build-tokenizer` and of training, so that the modes need no flag for it |
 | `out` | null | the run folder of training (in the other modes `--out` is a report or a file and has no default); null: `runs/img-STAGE-NAME-TIME`. Paths are relative to the folder `train.py` is run in |
+
+## `train.loss.anchor`
+
+The anchors of the target picture are the points that hold its detail (corners of letters, eyes, turns of contours; made without gradient from the target alone, [math.md](math.md) §12). Three terms hold them to the
+result; each has a coefficient, and 0 switches it off and costs nothing.
+
+| key | default | flag | |
+|---|---|---|---|
+| `weight` | 0.0 | `--anchor-weight` | the flow loss of a token is multiplied by `1 + weight W`, `W` in [0, 1] the density of the anchors on the token (`per_token` anchors make 1) |
+| `color` | 0.0 | `--anchor-color` | the coefficient of the Lab error of the decoded window at the pixels of the anchors (the colour of the target there) |
+| `position` | 0.0 | `--anchor-position` | the coefficient of the term that holds the detail near an anchor at the same place and as strong as in the target |
+| `per_token` | 6.0 | | the anchors on a token at which its weight saturates (a photograph has about 2 a token, the busiest tenth of the tokens 6) |
+| `radius` | 4 | | pixels, 1 to 16: the candidates within it of an anchor count as covered |
+| `coverage` | 0.98 | | in (0, 1]: the share of the weight of the candidates that is covered; more anchors for more |
+| `tolerance` | 16.0 | | pixels, 1 to 64 (a token is 16): the size of a displacement that the position term still counts as quadratic; the search window is twice that on each side. Smaller tightens the position (in a later run) |
+
+`color` and `position` act on the window that the colour loss decodes, so only at small noise (`loss.color.sigma_cut`) and on the window `loss.color.crop_tokens` wide; they cost no pass of the decoder, but the
+backward through it and the score (36 ms and 106 MB for 2 pictures at 256 x 256). Anchors nearer than `2 tolerance` pixels to the border of the window have no position term (a smaller `tolerance` or a larger `crop_tokens` leaves more of the window to it).
+
+In the log `fm` (and so the validation and `best.pt`) stays the plain flow loss, so runs with and without anchors are compared on one number. `anchor` is what the weight adds to it; `anchor_color`, `anchor_pos` and
+`anchor_level` are the terms of the window as they are, before their coefficients. The shipped configs run with `weight`, `color` and `position` at 1.0 (`--anchor-weight 0 --anchor-color 0 --anchor-position 0` for a run without them). The weight raises the loss and the norm of its gradient; the optimizers here are Adam kinds, which divide by it, so the size of the step stays and only
+its direction changes (the weighted tokens have more of it).
 
 ## Constraints that matter
 
 * `head_dim` is the same in all attention blocks and equals `sum(rope.axes_dims)`; `heads * head_dim` need not equal `dim`;
 * NVFP4 QAT quantizes a layer only if its input width is a multiple of 64 (`dim`, `ffn.hidden` of the up projections, `read_dim`, the `W` of SwiMGLU);
-  the others stay dense;
+  the others stay dense. The same holds for the NVFP4 GEMMs at inference: a block whose `dim`, `ffn.hidden`, `shared.hidden`, `bank.read_dim` or `vbank.read_dim` is not a multiple of 64 runs on dense weights
+  (`python bench.py CONFIG --weights nvfp4` names them). Every config of the ladder keeps them multiples of 64, and a test checks it; the width of a row of the visual bank (`vbank.row_dim`) is 8, 16, 32, 64 or 128, or the block is not one generated call;
 * the train crop is a multiple of 16 pixels and the token grid of a picture is `(H / 16) x (W / 16)`;
 * a stat vector has 3815 numbers, so `W_S` has `3815 * K * dim` weights;
 * the CUDA kernels load 16 bytes at a time: `dim`, `ffn.hidden`, `shared.hidden`, `bank.read_dim`, `vbank.read_dim`, `ssm.rank` and `ssm.state` must be multiples of 4 (8 for a half
@@ -206,9 +236,9 @@ each file says why. None of them has been trained; the sizes and the FLOPs are t
 | config | params | active | what it is |
 |---|---|---|---|
 | `v0id-img-test` | 4M | | every feature at toy size (toy VAE, toy RADIO) for the tests and smoke runs |
-| `v0id-img-125m-a35m` | 121M | 32M | 8 blocks of width 512, attention in the 3rd and 6th (shared K/V), 2 streams; for an 8 GB card |
-| `v0id-img-250m-a60m` | 236M | 57M | 10 blocks of width 768, attention in the 4th, 7th, 10th on one set of K/V, 4 streams |
-| `v0id-img-500m-a100m` | 508M | 101M | 12 blocks of width 1024, attention in four blocks on two sets of K/V, 4 streams |
-| `v0id-img-1b-a170m` | 1047M | 160M | 14 blocks of width 1280, attention in five blocks on two sets of K/V, 56 experts per block |
-| `v0id-img-2b5-a250m` | 2558M | 254M | 20 blocks of width 2048 for pictures of 2K (9216 tokens): attention in five blocks on three sets of K/V, 96 experts, 128 candidates of the visual bank per token |
-| `v0id-img-ref` | 141M | 40M | the reference scheme: 6 blocks, attention in the 3rd and 6th, SwiGLU experts in blocks 1, 2, 5, 6 and SwiMGLU in 3, 4, inner loop 3 with an SSM state, outer loop 2, bank |
+| `v0id-img-140m-a32m` | 139M | 32M | 8 blocks of width 512, attention in the 3rd and 6th (shared K/V), 2 streams; for an 8 GB card |
+| `v0id-img-270m-a57m` | 265M | 57M | 10 blocks of width 768, attention in the 4th, 7th, 10th on one set of K/V, 4 streams |
+| `v0id-img-550m-a100m` | 549M | 101M | 12 blocks of width 1024, attention in four blocks on two sets of K/V, 4 streams |
+| `v0id-img-1b1-a160m` | 1115M | 160M | 14 blocks of width 1280, attention in five blocks on two sets of K/V, 56 experts per block |
+| `v0id-img-2b7-a250m` | 2747M | 254M | 20 blocks of width 2048 for pictures of 2K (9216 tokens): attention in five blocks on three sets of K/V, 96 experts, 128 candidates of the visual bank per token |
+| `v0id-img-ref` | 143M | 40M | the reference scheme: 6 blocks, attention in the 3rd and 6th, SwiGLU experts in blocks 1, 2, 5, 6 and SwiMGLU in 3, 4, inner loop 3 with an SSM state, outer loop 2, bank |

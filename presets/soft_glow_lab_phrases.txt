@@ -1,0 +1,26 @@
+# What a person would say for this look, a phrase a line. The lines before the first [xx] are English; [ru], [es], [de], [fr] start the phrases of another language (any two letters will do).
+# The first phrase of each language is its short name (the texts that blend two presets use it). Say what the look is, not what the numbers are.
+soft glow
+dreamy low-contrast glow
+brighter and gentler, with the contrast turned down
+a hazy, soft-focus feel
+[ru]
+мягкое сияние
+мечтательное свечение с низким контрастом
+светлее и мягче, контраст убавить
+дымчатое ощущение мягкого фокуса
+[es]
+resplandor suave
+brillo de ensueño con poco contraste
+más claro y suave, con el contraste reducido
+una sensación nebulosa de enfoque suave
+[de]
+weiches Leuchten
+verträumtes, kontrastarmes Glühen
+heller und sanfter, mit weniger Kontrast
+ein dunstiges Soft-Focus-Gefühl
+[fr]
+lueur douce
+halo rêveur peu contrasté
+plus clair et plus doux, avec un contraste réduit
+une impression vaporeuse de flou artistique

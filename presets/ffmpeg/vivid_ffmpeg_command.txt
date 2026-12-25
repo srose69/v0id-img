@@ -1,0 +1,1 @@
+ffmpeg -y -v error -i {src} -vf "eq=saturation=1.4:contrast=1.15" {dst}

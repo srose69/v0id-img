@@ -1,0 +1,26 @@
+# The look of the film CineStill 50D (colour negative film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into cinestill_50d_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+CineStill 50D
+CineStill 50D film look
+shot on CineStill 50D
+make it look like CineStill 50D, a colour negative film
+[ru]
+CineStill 50D
+плёнка CineStill 50D
+снято на CineStill 50D
+сделай как на CineStill 50D, цветная негативная плёнка
+[es]
+CineStill 50D
+aspecto de película CineStill 50D
+fotografiado con CineStill 50D
+que parezca CineStill 50D, película negativa en color
+[de]
+CineStill 50D
+CineStill 50D-Filmlook
+aufgenommen auf CineStill 50D
+lass es wie CineStill 50D aussehen, ein Farbnegativfilm
+[fr]
+CineStill 50D
+look pellicule CineStill 50D
+photographié sur CineStill 50D
+donne l'aspect de CineStill 50D, une pellicule négative couleur

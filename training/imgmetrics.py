@@ -1,16 +1,17 @@
 """The measurements of a v0id-img checkpoint: the accuracy of the colour (CIEDE2000), the preservation of the content (SSIM, PSNR), the identity
 gate against the round trip of the VAE, the controllability (different commands, different pictures), the composition on held-out
-combinations, the routes of the experts and the use of the bank. ``evaluate`` runs them on a split of a cache and returns a report."""
+combinations, the routes of the experts and the use of the bank. ``evaluate`` runs them on the records of a dataset and returns a report."""
 import json
 import math
 import time
 from collections import defaultdict
-from pathlib import Path
 
 import numpy as np
 import torch
 from torch.nn import functional as F
 
+from . import imgdata as ID
+from . import imgdataset as DS
 from . import imgprompt as P
 from . import imgteacher as T
 from .imgrun import edit, load_checkpoint, model_sources
@@ -122,17 +123,34 @@ class RouteProbe:
 
 
 # ------------------------------------------------------------------------------------------------------------------ evaluation
-def _load(files):
-    for f in files:
-        with np.load(f) as d:
-            yield {'x': d['x_img'].astype(np.float64) / 255.0, 'y': d['y_img'].astype(np.float64) / 255.0, 'fields': json.loads(str(d['fields'])),
-                   'program': T.Program.from_dict(json.loads(str(d['program']))), 'source': str(d['source']), 'held_out': bool(d['held_out']),
-                   'kind': str(d['kind'])}
+def _items(dataset, crop, split, limit):
+    """The pictures an evaluation edits, from a dataset. ``val``: the first phrasing of every record of the validation photos and of the held-out combinations (the composition test)
+    of every photo, which training never meets; ``train``: the records that training meets. The source is the photo cut to ``crop`` at the centre, the target is what the teacher
+    makes of it, both on the 8-bit grid; ``limit`` records are spread over the whole."""
+    from PIL import Image
+    _, records, root = DS.read(dataset)
+    files = DS.photos_of(root)
+    chosen = []
+    for record in records:
+        program = T.Program.from_dict(record['program'])
+        held = T.is_held_out(program)
+        if (record['split'] == 'val' or held) if split == 'val' else (record['split'] == 'train' and not held):
+            chosen.append((record, program, held))
+    if not chosen:
+        raise SystemExit(f'{dataset}: no records for the split {split!r}')
+    chosen.sort(key=lambda item: (item[0]['source'], json.dumps(item[0]['program'], sort_keys=True)))
+    if limit and limit < len(chosen):
+        chosen = chosen[::max(1, len(chosen) // limit)][:limit]
+    for record, program, held in chosen:
+        with Image.open(files[record['source']]) as image:
+            x = ID.cover_crop(image, *crop)
+        y = np.rint(np.clip(T.execute(program, x), 0, 1) * 255) / 255.0
+        yield {'x': x, 'y': y, 'fields': dict(record['prompts'][0]), 'program': program, 'source': record['source'], 'held_out': held, 'kind': T.kind_of(program)}
 
 
 @torch.no_grad()
-def evaluate(checkpoint, cache, split='val', limit=None, steps=None, device='cpu', vae=None, trust_remote_code=False, seed=0, outer=None, inner=None, radio=None):
-    """-> a report (dict). The checkpoint carries its config and tokenizer; the codec and RADIO come from the config."""
+def evaluate(checkpoint, dataset, crop=(512, 288), split='val', limit=None, steps=None, device='cpu', vae=None, trust_remote_code=False, seed=0, outer=None, inner=None, radio=None):
+    """-> a report (dict). The checkpoint carries its config and tokenizer; the codec and RADIO come from the config; the pictures come from ``dataset`` (``_items``)."""
     from .imgcodec import make_codec, make_radio
     device = torch.device(device)
     model, cfg, tokenizer, payload = load_checkpoint(checkpoint, device)
@@ -140,11 +158,10 @@ def evaluate(checkpoint, cache, split='val', limit=None, steps=None, device='cpu
     codec, radio = make_codec(cfg, vae, device), make_radio(cfg, trust_remote_code, device, radio)
     hasher = P.BankHasher(tokenizer, cfg.bank) if cfg.bank is not None else None
     vhasher = P.VGramHasher(tokenizer, cfg.vbank) if cfg.vbank is not None else None
-    files = sorted((Path(cache) / split).glob('*.npz'))[:limit]
     rows, by_source = [], defaultdict(list)
     started = time.monotonic()
     with RouteProbe(model) as probe:
-        for item in _load(files):
+        for item in _items(dataset, crop, split, limit):
             out = edit(model, cfg, codec, radio, tokenizer, hasher, item['x'], item['fields'], steps=steps, seed=seed, outer=outer, inner=inner, device=device, vhasher=vhasher)
             row = {'kind': item['kind'], 'held_out': item['held_out'], 'psnr_target': psnr(out, item['y']), 'ssim_source': ssim(out, item['x']),
                    'ssim_target': ssim(out, item['y'])}

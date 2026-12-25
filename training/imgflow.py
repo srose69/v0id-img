@@ -11,6 +11,35 @@ def sample_sigma(batch, sigma, device=None, generator=None):
     return torch.sigmoid(z)
 
 
+def noise_amplitude(height, width, beta, device=None):
+    """The filter f^-beta of the noise over a height x width grid (cycles per latent pixel, the rfft layout [height, width // 2 + 1]), scaled so that the output of the
+    filter on unit white noise has unit variance. The zero frequency takes the amplitude of the lowest one, so the field keeps a mean of its own."""
+    fy, fx = torch.fft.fftfreq(height, device=device)[:, None], torch.fft.fftfreq(width, device=device)[None, :]
+    f = (fy ** 2 + fx ** 2).sqrt()
+    lowest = f[f > 0].min() if height * width > 1 else torch.ones((), device=device)
+    amplitude = f.clamp_min(lowest) ** -beta
+    amplitude = amplitude / amplitude.square().mean().sqrt()
+    return amplitude[:, :width // 2 + 1]
+
+
+def make_noise(shape, grid, cfg, device=None, generator=None):
+    """The start noise eps [B, N, C] of the flow, N = grid[0] grid[1] tokens: unit variance everywhere, Gaussian. With ``flow.noise.beta`` 0 it is white (torch.randn). Otherwise it
+    is white noise filtered to the amplitude spectrum f^-beta over the grid of the latents of the VAE, a field for every channel on its own (the channels are independent), and
+    then cut into tokens as the latents are, so neighbouring pixels of the latent, those of one token too, are correlated."""
+    beta = cfg.flow.noise.beta
+    if not beta:
+        return torch.randn(shape, device=device, generator=generator)
+    from .imgcodec import pack, patchify
+    batch, tokens, channels = shape
+    patch, latent_channels = cfg.vae.patch, cfg.vae.latent_channels
+    if channels != latent_channels * patch ** 2 or tokens != grid[0] * grid[1]:
+        raise ValueError(f'noise of shape {tuple(shape)} does not fit the grid {tuple(grid)} of tokens of {latent_channels} x {patch} x {patch} channels')
+    height, width = grid[0] * patch, grid[1] * patch
+    white = torch.randn(batch, latent_channels, height, width, device=device, generator=generator)
+    field = torch.fft.irfft2(torch.fft.rfft2(white, norm='ortho') * noise_amplitude(height, width, beta, device), s=(height, width), norm='ortho')
+    return pack(patchify(field, patch))
+
+
 def make_noisy(z_y, sigma, eps):
     """-> X_t, v*: z_y, eps [B, N, C], sigma [B]."""
     s = sigma.view(-1, 1, 1).to(z_y.dtype)

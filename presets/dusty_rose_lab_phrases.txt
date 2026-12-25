@@ -1,0 +1,26 @@
+# What a person would say for this look, a phrase a line. The lines before the first [xx] are English; [ru], [es], [de], [fr] start the phrases of another language (any two letters will do).
+# The first phrase of each language is its short name (the texts that blend two presets use it). Say what the look is, not what the numbers are.
+dusty rose
+muted pink and warm faded tones
+a soft romantic pinkish cast
+gentle rosy colours with a vintage feel
+[ru]
+пыльная роза
+приглушённый розовый и тёплые выцветшие тона
+нежный романтичный розоватый оттенок
+мягкие розовые цвета с винтажным ощущением
+[es]
+rosa empolvado
+rosa apagado y tonos cálidos desvaídos
+un suave matiz rosado y romántico
+colores rosados suaves con aire vintage
+[de]
+Altrosa
+gedämpftes Rosa und warme, verblasste Töne
+ein sanfter, romantischer Rosastich
+zarte rosige Farben mit Vintage-Gefühl
+[fr]
+vieux rose
+rose sourd et tons chauds délavés
+une teinte rosée douce et romantique
+couleurs rosées délicates au charme vintage

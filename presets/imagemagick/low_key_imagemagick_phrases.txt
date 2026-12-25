@@ -1,0 +1,26 @@
+# The same look as low_key_lab, made by imagemagick. Put this folder next to presets/ to build a dataset that has both.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+low key darkness
+dark and contrasty, mostly shadow
+underexpose it and deepen the blacks
+a dim, dramatic scene with dark corners
+[ru]
+тёмный кадр
+тёмный и контрастный, почти вся в тени
+сделай темнее и углуби чёрные
+приглушённая драматичная сцена с тёмными углами
+[es]
+poca luz, tonos oscuros
+oscuro y contrastado, casi todo en sombra
+subexpón y profundiza los negros
+una escena tenue y dramática con esquinas oscuras
+[de]
+dunkel, Low-Key
+dunkel und kontrastreich, überwiegend Schatten
+unterbelichten und das Schwarz vertiefen
+eine gedämpfte, dramatische Szene mit dunklen Ecken
+[fr]
+ambiance sombre, low-key
+sombre et contrasté, presque tout dans l'ombre
+sous-expose et approfondis les noirs
+une scène tamisée et dramatique aux coins sombres

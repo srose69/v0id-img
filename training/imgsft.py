@@ -1,13 +1,13 @@
-"""The data of the sft stage without a pair on disk.
+"""The training stream of a dataset (``training/imgdataset.py``): the data of a stage without a pair on disk.
 
-The dataset is a manifest (JSON lines): for every record the sha256 of the source photo, the program of the teacher (the preset with its operations, the strength, the
-protected components, the seed of the grain) and its prompts, several phrasings of the same command. Nothing else is stored. The pictures are made when they are needed:
-a pool of ``pool`` records is held in memory (the source cut to the crop, the teacher's result, the latents of both, the features of C-RADIO, the statistics) and slides over
-the records, ``rotate`` of them a step, so a whole dataset passes through a small amount of memory while it is trained on.
+A dataset has, for every record, the sha256 of the source photo, the program of the teacher (the presets by their hashes, the operations, the strength, the protected components,
+the seed of the grain) and its prompts, several phrasings of the same command. The pictures are made when they are needed: a pool of ``pool`` records is held in memory (the source
+cut to the crop, the teacher's result, the latents of both, the features of C-RADIO, the statistics) and slides over the records, ``rotate`` of them a step, so a whole dataset
+passes through a small amount of memory while it is trained on.
 
-Everything is a function of the manifest and of ``seed``: the order of the records (the sources shuffled by epoch, the records of a source together), the window of the pool
-at a step, which records a batch takes from it, which phrasing of the command each takes and whether its caption is dropped. The same manifest, photos and seed give the same
-batches at every step (the picture of a record is made by the exact teacher, ``engine: lab``, or by ImageMagick, ``engine: imagemagick``, for the programs it has).
+Everything is a function of the dataset and of ``seed``: the order of the records (the sources shuffled by epoch, the records of a source together), the window of the pool
+at a step, which records a batch takes from it, which phrasing of the command each takes and whether its caption is dropped. The same dataset and seed give the same
+batches at every step (the picture of a record is made by the presets of the dataset: the exact teacher on Lab, or the program of a backend).
 
 The crop is not the centre of the photo: the photo is scaled to cover the crop and the crop sits at a point of what overflows it that is drawn from ``(seed, position)``, so a
 record that comes again in the next epoch shows another part of a photo that is not 16:9 (``train.random_crop``). The validation set is always cut at the centre.
@@ -17,12 +17,7 @@ saturation, warmth, tint) before the program of the record is applied, so the te
 many tonalities. ``train.prompt_noise``: with that probability the command is typed differently (case, a full stop or an exclamation mark, a polite or filler opening). Neither
 touches the validation records.
 """
-import contextlib
-import hashlib
 import json
-import shutil
-import subprocess
-import tempfile
 import threading
 from pathlib import Path
 
@@ -30,135 +25,24 @@ import numpy as np
 import torch
 
 from . import imgdata as ID
+from . import imgdataset as DS
 from . import imgprompt as P
 from . import imgteacher as T
+from .imgdataset import sha256_file, split_of_hash
 from .imgloss import soft_stats
-
-FORMAT = 'v0id-img-sft-v1'
-ENGINES = ('lab', 'imagemagick')
-
-
-# ------------------------------------------------------------------------------------------------------------------ the manifest
-def sha256_file(path):
-    digest = hashlib.sha256()
-    with open(path, 'rb') as stream:
-        for block in iter(lambda: stream.read(1 << 22), b''):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-VAL_FOLDER = 'val'
-
-
-def split_of_hash(sha, validation_fraction):
-    """The split of a source photo is a function of its hash: a photo is in training or in validation, never both."""
-    return 'val' if int(sha[:8], 16) % 10000 < validation_fraction * 10000 else 'train'
-
-
-def split_photos(photos, validation_fraction):
-    """Moves the pictures that the hash selects for validation (``split_of_hash``) into ``photos/val/``; the pictures already there stay. -> (moved, now in val/).
-    The folder then says what is validation: a manifest takes the split of a photo from where its file is."""
-    photos = Path(photos)
-    val, moved = photos / VAL_FOLDER, 0
-    for path in ID.list_images(photos):
-        if path.relative_to(photos).parts[0] == VAL_FOLDER:
-            continue
-        if split_of_hash(sha256_file(path), validation_fraction) == 'val':
-            target = val / path.name
-            if target.exists():
-                raise FileExistsError(f'{target} exists: two photos of one name')
-            val.mkdir(exist_ok=True)
-            shutil.move(str(path), str(target))
-            moved += 1
-    return moved, len(ID.list_images(val)) if val.is_dir() else 0
-
-
-def index_path(manifest):
-    return Path(manifest).with_suffix('.sources.json')
-
-
-def make_manifest(photos, out, stage='sft', per_source=4, seed=0, empty_rate=None, captions=None, engine='lab', min_side=0, validation_fraction=0.02, log=print):
-    """Writes ``out`` (the manifest) and ``out`` with the suffix ``.sources.json`` (the folder of the photos and the path of every hash in it). -> the number of records.
-    The programs of a source depend on its hash and on ``seed`` only, not on the order of the folder. ``min_side``: a photo whose shorter side is smaller is left out (the crop
-    covers it by scaling up, so a small photo comes out soft). The split of a record is written into it: the photos in the folder ``val/`` are validation; a folder without one is
-    split by the hash of the photo, ``validation_fraction`` of them (``split_photos`` moves the same photos into ``val/``)."""
-    from PIL import Image
-    if engine not in ENGINES:
-        raise ValueError(f'engine {engine!r}: {ENGINES}')
-    out, photos = Path(out), Path(photos)
-    empty_rate = {'scene': 0.5, 'not': 0.5, 'note': 0.5, **(empty_rate or {})}
-    files, small = {}, 0
-    for path in ID.list_images(photos):
-        if min_side:
-            with Image.open(path) as image:
-                if min(image.size) < min_side:
-                    small += 1
-                    continue
-        files.setdefault(sha256_file(path), str(path.relative_to(photos)))              # the same picture twice is one source
-    if not files:
-        raise SystemExit(f'no pictures in {photos}')
-    by_folder = (photos / VAL_FOLDER).is_dir()
-    split = {sha: ('val' if Path(name).parts[0] == VAL_FOLDER else 'train') if by_folder else split_of_hash(sha, validation_fraction) for sha, name in files.items()}
-    records, dropped = [], 0
-    for sha in sorted(files):
-        rng = np.random.default_rng([seed, int(sha[:12], 16)])
-        for program in ID.programs_for(rng, stage, per_source, empty_rate):
-            if engine == 'imagemagick' and not T.uses_command(program):
-                try:
-                    T.imagemagick_command(program, 'x', 'y')
-                except ValueError:
-                    dropped += 1                                                          # ImageMagick has no command for this program: the exact teacher has
-                    continue
-            prompts = T.variants(program)
-            scene = (captions or {}).get(Path(files[sha]).name, '')
-            for prompt in prompts:
-                prompt['scene'] = scene
-            records.append({'source': sha, 'split': split[sha], 'program': program.to_dict(), 'prompts': prompts})
-    out.parent.mkdir(parents=True, exist_ok=True)
-    header = {'format': FORMAT, 'stage': stage, 'teacher': T.VERSION, 'engine': engine, 'seed': seed, 'sources': len(files), 'records': len(records),
-              'validation': 'the folder val/' if by_folder else f'the hash, {validation_fraction}'}
-    if T.command_spec():
-        header['commands'] = T.command_spec()                                       # the presets that are commands: the manifest runs without the file they came from
-    with out.open('w', encoding='utf-8') as stream:
-        stream.write(json.dumps(header) + '\n')
-        for record in records:
-            stream.write(json.dumps(record, ensure_ascii=False) + '\n')
-    index_path(out).write_text(json.dumps({'root': str(photos.resolve()), 'files': files}, indent=0, ensure_ascii=False))
-    log(f'{out}: {len(records)} records of {len(files)} photos, {sum(1 for s in split.values() if s == "val")} of them for validation ({header["validation"]})' +
-        (f' ({small} photos left out: the shorter side is under {min_side} px)' if small else '') +
-        (f' ({dropped} programs left out: ImageMagick has no command for them)' if dropped else ''))
-    return len(records)
-
-
-def read_manifest(path):
-    """-> the header and the list of records."""
-    with open(path, encoding='utf-8') as stream:
-        header = json.loads(stream.readline())
-        if header.get('format') != FORMAT:
-            raise ValueError(f"{path}: not an sft manifest (format {header.get('format')!r}); make it with train.py --make-manifest")
-        return header, [json.loads(line) for line in stream if line.strip()]
-
-
-def run_imagemagick(program, x):
-    """The result of the program on the picture ``x`` (float [H, W, 3] in [0, 1]) by ``convert``, as float."""
-    from PIL import Image
-    with tempfile.TemporaryDirectory() as scratch:
-        source, target = Path(scratch) / 'x.png', Path(scratch) / 'y.png'
-        Image.fromarray(np.rint(np.clip(x, 0, 1) * 255).astype(np.uint8)).save(source)
-        if program.identity:
-            return x
-        subprocess.run(T.imagemagick_command(program, source, target), check=True, capture_output=True)
-        return np.asarray(Image.open(target).convert('RGB')).astype(np.float64) / 255.0
 
 
 # ------------------------------------------------------------------------------------------------------------------ one sample
 class Builder:
-    """Makes the pictures and the tensors of a record: what ``imgdata.prepare`` writes to a cache and ``CacheDataset`` builds from it, in memory and on demand."""
-    def __init__(self, cfg, tokenizer, hasher, vhasher, codec, radio, crop, device, engine='lab', empty_scene=0.0, prompt_noise=0.0, turn=None):
-        """turn: what the card is shared with (training.imgswap.Turn): the parts of a record that run on the card (the encoders) take it, one holder at a time; None: they do not wait."""
-        self.turn = turn if turn is not None else contextlib.nullcontext
+    """Makes the pictures and the tensors of a record, in memory and on demand: the latents of the source and of the target, the features of C-RADIO, the statistics, the ids of the prompt,
+    the candidate slots of the banks and the hashes of the n-grams of the command."""
+    def __init__(self, cfg, tokenizer, hasher, vhasher, codec, radio, crop, device, empty_scene=0.0, prompt_noise=0.0, turn=None):
+        """turn: what the card is shared with (training.imgswap.Turn): the parts of a record that run on the card (the encoders) take it, one holder at a time; None: they take a lock of their own, so that
+        the threads that make the records overlap their work on the CPU (the teacher, the programs of the presets) and not on the card."""
+        self._card = threading.Lock()
+        self.turn = turn if turn is not None else (lambda: self._card)
         self.cfg, self.tokenizer, self.hasher, self.vhasher = cfg, tokenizer, hasher, vhasher
-        self.codec, self.radio, self.crop, self.device, self.engine, self.empty_scene = codec, radio, tuple(crop), torch.device(device), engine, empty_scene
+        self.codec, self.radio, self.crop, self.device, self.empty_scene = codec, radio, tuple(crop), torch.device(device), empty_scene
         self.prompt_noise = prompt_noise
         self._recent, self._lock = {}, threading.Lock()                                  # the last crops encoded: the records of a photo that is cut the same way share one
 
@@ -176,7 +60,7 @@ class Builder:
         if hit is not None:
             return hit
         if sha256_file(path) != sha:
-            raise ValueError(f'{path} is not the photo of the manifest (its hash changed)')
+            raise ValueError(f'{path} is not the photo of the dataset (its hash changed)')
         x = ID.cover_crop(Image.open(path), *self.crop, offset)
         if jitter is not None:
             x = np.rint(np.clip(T.execute(jitter, x), 0, 1) * 255) / 255.0                          # back on the 8-bit grid, as any picture the model is given
@@ -197,26 +81,28 @@ class Builder:
     def entry(self, record, source):
         """The pool entry of a record: the arrays of the sample (half precision, on the CPU) and the record."""
         program = T.Program.from_dict(record['program'])
-        result = run_imagemagick(program, source['x']) if self.engine == 'imagemagick' and not T.uses_command(program) else T.execute(program, source['x'])
-        y = np.rint(np.clip(result, 0, 1) * 255).astype(np.uint8)
+        y = np.rint(np.clip(T.execute(program, source['x']), 0, 1) * 255).astype(np.uint8)
         with self.turn():
             y_t = torch.from_numpy(y).permute(2, 0, 1)[None].float().to(self.device) / 255.0
-            z_y, _ = self.codec.encode(y_t * 2 - 1)
-            arrays = {'z_x': source['z_x'], 'z_y': z_y[0].half().cpu().numpy(), 'stat_ids': source['stat_ids'], 'stat_vec': source['stat_vec'],
+            if program.identity:                                                       # the target is the source, picture for picture: its latents are those of the source, not another pass of the VAE
+                z_y = source['z_x']
+            else:
+                z_y = self.codec.encode(y_t * 2 - 1)[0][0].half().cpu().numpy()
+            arrays = {'z_x': source['z_x'], 'z_y': z_y, 'stat_ids': source['stat_ids'], 'stat_vec': source['stat_vec'],
                       'y_stats': soft_stats(y_t)[0].half().cpu().numpy(), 'y_img': y}
         if 'f_x' in source:
             arrays['f_x'] = source['f_x']
         return {'arrays': arrays, 'record': record}
 
     def item(self, entry, rng=None, variant=0):
-        """The sample as ``CacheDataset`` gives it: the phrasing ``variant`` of the command (an int, taken modulo the number of phrasings) and, with ``rng``, the caption dropped
+        """The sample of an entry: the phrasing ``variant`` of the command (an int, taken modulo the number of phrasings) and, with ``rng``, the caption dropped
         with the probability ``empty_scene``."""
         data, record = entry['arrays'], entry['record']
         fields = dict(record['prompts'][variant % len(record['prompts'])])
         if rng is not None and rng.random() < self.empty_scene:
             fields['scene'] = ''
         if rng is not None and self.prompt_noise and fields['edit'] and rng.random() < self.prompt_noise:
-            fields['edit'] = T.say_differently(fields['edit'], rng)
+            fields['edit'] = T.say_differently(fields['edit'], rng, fields.get('lang', 'en'))
         item = {'z_x': torch.from_numpy(data['z_x'].astype(np.float32)), 'z_y': torch.from_numpy(data['z_y'].astype(np.float32)),
                 'stat_vec': torch.from_numpy(data['stat_vec'].astype(np.float32)), 'y_stats': torch.from_numpy(data['y_stats'].astype(np.float32)),
                 'y_img': torch.from_numpy(data['y_img']).permute(2, 0, 1)}
@@ -243,24 +129,19 @@ class ItemList(torch.utils.data.Dataset):
 
 # ------------------------------------------------------------------------------------------------------------------ the stream
 class SftStream:
-    """The training batches of a manifest, made from a sliding pool in memory (see the module). ``train`` records are those of the training sources (the combinations held out
-    for the composition test are left out); ``validation(n)`` the fixed set of the validation sources."""
-    def __init__(self, manifest, builder, validation_fraction=0.02, pool=100, rotate=4, batch_size=2, seed=0, photos=None, lookahead=16, log=print, random_crop=True, source_jitter=0.0):
-        self.random_crop, self.source_jitter = random_crop, source_jitter
-        self.header, records = read_manifest(manifest)
-        if self.header.get('commands'):
-            T.register_commands(self.header['commands'])                                   # what the manifest recorded is what is run, whatever file the presets were in
-        info = json.loads(index_path(manifest).read_text())
-        self.root = Path(photos) if photos else Path(info['root'])
-        self.files = info['files']
+    """The training batches of a dataset, made from a sliding pool in memory (see the module). ``train`` records are those of the training sources (the combinations held out
+    for the composition test are left out); ``validation(n)`` the fixed set of the validation sources. Reading the dataset makes its presets those of the teacher."""
+    def __init__(self, dataset, builder, pool=100, rotate=4, batch_size=2, seed=0, lookahead=16, log=print, random_crop=True, source_jitter=0.0, workers=1):
+        """workers: the threads that make the records of the pool. A record is a function of its position alone, so the batches are the same for any number of them; what overlaps is the
+        work off the card (the teacher, the programs of the presets), the encoders take the card one at a time."""
+        self.random_crop, self.source_jitter, self.workers = random_crop, source_jitter, workers
+        self.header, records, self.root = DS.read(dataset)
+        self.files = DS.photos_of(self.root)
         self.builder, self.pool, self.rotate, self.batch_size, self.seed, self.lookahead, self.log = builder, pool, rotate, batch_size, seed, lookahead, log
-        if self.header['engine'] != builder.engine:
-            raise ValueError(f"the manifest was made for engine {self.header['engine']!r}, the run uses {builder.engine!r}")
-        split = lambda r: r.get('split') or split_of_hash(r['source'], validation_fraction)            # a manifest of an older make has no split: the hash decides
-        self.train = [r for r in records if split(r) == 'train' and not T.is_held_out(T.Program.from_dict(r['program']))]
-        self.val = [r for r in records if split(r) == 'val']
+        self.train = [r for r in records if r['split'] == 'train' and not T.is_held_out(T.Program.from_dict(r['program']))]
+        self.val = [r for r in records if r['split'] == 'val']
         if not self.train:
-            raise SystemExit(f'{manifest}: no training records (validation_fraction {validation_fraction})')
+            raise SystemExit(f'{dataset}: no training records (every photo is in validation: make the dataset with a smaller --validation-fraction, or with more photos)')
         if pool < batch_size:
             raise ValueError(f'the pool ({pool}) is smaller than a batch ({batch_size})')
         by_source = {}
@@ -270,9 +151,9 @@ class SftStream:
         self.by_source = by_source
         self.stage = self.header['stage']
         self._lock = threading.Condition()
-        self._entries, self._want, self._floor, self._error, self._stop = {}, 0, 0, None, False
+        self._entries, self._want, self._floor, self._next, self._error, self._stop = {}, 0, 0, 0, None, False
         self._epoch_orders = {}
-        self._thread = None
+        self._threads = []
 
     def __len__(self):
         return len(self.train)
@@ -304,7 +185,7 @@ class SftStream:
 
     # ---- making the entries (a thread ahead of the step)
     def path_of(self, sha):
-        return self.root / self.files[sha]
+        return self.files[sha]
 
     def offset_at(self, position):
         """Where the crop of the record at a position sits in what the photo overflows it by: the centre, or with ``random_crop`` a point drawn by ``rng(seed, 3, position)``. The
@@ -326,37 +207,36 @@ class SftStream:
         return self.builder.entry(record, source)
 
     def _work(self):
-        position = 0
         try:
             while True:
                 with self._lock:
-                    while not self._stop and position >= self._want:
+                    while not self._stop and self._next >= self._want:
                         self._lock.wait(0.2)
                     if self._stop:
                         return
-                    if position < self._floor:
-                        position = self._floor                                  # a step ahead of the pool is never behind it
+                    position = max(self._next, self._floor)                     # a step ahead of the pool is never behind it
+                    self._next = position + 1                                   # the positions are handed out in order, to whichever thread is free
                 entry = self.build(position)
                 with self._lock:
                     self._entries[position] = entry
                     self._lock.notify_all()
-                position += 1
         except BaseException as error:                                              # handed to the step that waits for an entry
             with self._lock:
                 self._error = error
                 self._lock.notify_all()
 
     def start(self):
-        if self._thread is None:
-            self._thread = threading.Thread(target=self._work, daemon=True)
-            self._thread.start()
+        if not self._threads:
+            self._threads = [threading.Thread(target=self._work, daemon=True) for _ in range(self.workers)]
+            for thread in self._threads:
+                thread.start()
 
     def close(self):
         with self._lock:
             self._stop = True
             self._lock.notify_all()
-        if self._thread is not None:
-            self._thread.join(timeout=30)
+        for thread in self._threads:
+            thread.join(timeout=30)
 
     def entries(self, step, positions):
         """The pool entries of ``positions`` at a step, waiting for the thread that makes them; the entries that left the window are dropped."""
@@ -377,7 +257,7 @@ class SftStream:
             return out
 
     def batch(self, step):
-        """The batch of a step (0-based), collated as the batches of a cache are."""
+        """The batch of a step (0-based): ``batch_size`` items of the pool, collated (``imgdata.collate``)."""
         self.start()
         draws = self.draw(step)
         entries = self.entries(step, [position for position, _ in draws])
@@ -401,7 +281,7 @@ class SftStream:
         if count and count < len(records):
             records = records[::max(1, len(records) // count)][:count]
         if not records:
-            raise SystemExit('no validation records: raise validation_fraction and make the manifest again')
+            raise SystemExit('no validation records: raise validation_fraction and make the dataset again')
         sources, items = {}, []
         for record in records:
             if record['source'] not in sources:

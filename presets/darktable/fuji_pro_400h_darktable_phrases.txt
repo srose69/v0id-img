@@ -1,0 +1,26 @@
+# The look of the film Fuji Pro 400H (colour negative film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into fuji_pro_400h_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Fuji Pro 400H
+Fuji Pro 400H film look
+shot on Fuji Pro 400H
+make it look like Fuji Pro 400H, a colour negative film
+[ru]
+Fuji Pro 400H
+плёнка Fuji Pro 400H
+снято на Fuji Pro 400H
+сделай как на Fuji Pro 400H, цветная негативная плёнка
+[es]
+Fuji Pro 400H
+aspecto de película Fuji Pro 400H
+fotografiado con Fuji Pro 400H
+que parezca Fuji Pro 400H, película negativa en color
+[de]
+Fuji Pro 400H
+Fuji Pro 400H-Filmlook
+aufgenommen auf Fuji Pro 400H
+lass es wie Fuji Pro 400H aussehen, ein Farbnegativfilm
+[fr]
+Fuji Pro 400H
+look pellicule Fuji Pro 400H
+photographié sur Fuji Pro 400H
+donne l'aspect de Fuji Pro 400H, une pellicule négative couleur

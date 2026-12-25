@@ -1,0 +1,26 @@
+# The look of the film Ilford Delta 3200 (black and white film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into ilford_delta_3200_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Ilford Delta 3200
+Ilford Delta 3200 film look
+shot on Ilford Delta 3200
+make it look like Ilford Delta 3200, a black and white film
+[ru]
+Ilford Delta 3200
+плёнка Ilford Delta 3200
+снято на Ilford Delta 3200
+сделай как на Ilford Delta 3200, чёрно-белая плёнка
+[es]
+Ilford Delta 3200
+aspecto de película Ilford Delta 3200
+fotografiado con Ilford Delta 3200
+que parezca Ilford Delta 3200, película en blanco y negro
+[de]
+Ilford Delta 3200
+Ilford Delta 3200-Filmlook
+aufgenommen auf Ilford Delta 3200
+lass es wie Ilford Delta 3200 aussehen, ein Schwarzweißfilm
+[fr]
+Ilford Delta 3200
+look pellicule Ilford Delta 3200
+photographié sur Ilford Delta 3200
+donne l'aspect de Ilford Delta 3200, une pellicule noir et blanc

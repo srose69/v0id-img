@@ -1,0 +1,26 @@
+# The look of the film CineStill 800T (colour negative film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into cinestill_800t_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+CineStill 800T
+CineStill 800T film look
+shot on CineStill 800T
+make it look like CineStill 800T, a colour negative film
+[ru]
+CineStill 800T
+плёнка CineStill 800T
+снято на CineStill 800T
+сделай как на CineStill 800T, цветная негативная плёнка
+[es]
+CineStill 800T
+aspecto de película CineStill 800T
+fotografiado con CineStill 800T
+que parezca CineStill 800T, película negativa en color
+[de]
+CineStill 800T
+CineStill 800T-Filmlook
+aufgenommen auf CineStill 800T
+lass es wie CineStill 800T aussehen, ein Farbnegativfilm
+[fr]
+CineStill 800T
+look pellicule CineStill 800T
+photographié sur CineStill 800T
+donne l'aspect de CineStill 800T, une pellicule négative couleur

@@ -1,0 +1,3 @@
+# The operations of the look, one a line: the name of an operation of the teacher and its value (exposure, contrast, fade, saturation, hue, warmth, tint, split_tone, vignette, grain, sharpen).
+saturation -1.0
+contrast 0.4

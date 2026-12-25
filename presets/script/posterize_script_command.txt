@@ -1,0 +1,1 @@
+python3 -c 'import sys; from PIL import Image, ImageOps; ImageOps.posterize(Image.open(sys.argv[1]).convert("RGB"), 3).save(sys.argv[2])' {src} {dst}

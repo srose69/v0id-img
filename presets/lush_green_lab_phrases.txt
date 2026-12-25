@@ -1,0 +1,26 @@
+# What a person would say for this look, a phrase a line. The lines before the first [xx] are English; [ru], [es], [de], [fr] start the phrases of another language (any two letters will do).
+# The first phrase of each language is its short name (the texts that blend two presets use it). Say what the look is, not what the numbers are.
+lush green
+fresh green foliage colours
+push the tones towards green and richer nature
+a vivid forest look
+[ru]
+пышная зелень
+свежие зелёные цвета листвы
+сдвинь тона к зелёному, природа насыщеннее
+яркий лесной вид
+[es]
+verde exuberante
+colores frescos de follaje verde
+empuja los tonos hacia el verde y una naturaleza más rica
+un aspecto vivo de bosque
+[de]
+sattes Grün
+frische grüne Blätterfarben
+Töne Richtung Grün schieben, die Natur satter machen
+ein lebendiger Waldlook
+[fr]
+vert luxuriant
+couleurs fraîches de feuillage vert
+pousse les tons vers le vert pour une nature plus riche
+un look de forêt éclatant

@@ -1,0 +1,1 @@
+convert {src} -modulate 108,90,100 +sigmoidal-contrast 3,50% -depth 8 {dst}

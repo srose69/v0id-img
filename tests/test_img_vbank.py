@@ -1,6 +1,5 @@
 """The visual bank: the codes of the latent, the slots (against a scalar reference of the hash), the n-grams of the command, the read, the balance of the slots."""
 import copy
-import math
 
 import numpy as np
 import pytest
@@ -173,7 +172,7 @@ def test_a_prepared_bank_gives_the_same_velocity_and_is_made_once():
     assert prep.rows.shape == (2, GRID[0] * GRID[1], cfg.vbank.slots, cfg.vbank.row_dim) and prep.valid.shape == prep.slots.shape == prep.inv_rms.shape
 
 
-def test_a_slot_that_was_never_trained_reads_as_nearly_nothing():
+def test_a_slot_that_was_never_trained_reads_at_the_size_of_an_activation():
     cfg = config()
     model = build_model(cfg).eval()
     model.vbank.fit(torch.randn(500, cfg.vae.token_channels))
@@ -181,9 +180,8 @@ def test_a_slot_that_was_never_trained_reads_as_nearly_nothing():
     prep = model.visual_prep(batch['source'], GRID, batch['vgrams'])
     reader = model.blocks[0].vreader
     u, temb = torch.randn(2, GRID[0] * GRID[1], cfg.dim), torch.randn(2, cfg.dim)
-    cold = reader(u, temb, prep).abs().mean()
-    torch.nn.init.kaiming_uniform_(reader.value_proj.weight, a=math.sqrt(5))                 # the default initialization of a Linear
-    assert cold < 0.1 * reader(u, temb, prep).abs().mean()
+    read = reader(u, temb, prep)
+    assert 0.1 < read.abs().mean() / u.abs().mean() < 1.0                                    # the rows and the value projection start at the scale of the stream, so the gradient reaches them
 
 
 def test_the_read_depends_on_the_command_and_the_visual_rows_learn():

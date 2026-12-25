@@ -1,5 +1,5 @@
 """The networks that a step of training does not need stay in the RAM: C-RADIO and the encoder of the VAE make the pictures of the pool and are idle while the model learns, and the
-card holds them (about 0.9 GiB at 125M) next to the weights, the gradients, the states of the optimizer and the decoder of the colour loss.
+card holds them (about 0.9 GiB) next to the weights, the gradients, the states of the optimizer and the decoder of the colour loss.
 
 ``Parked`` keeps the weights of a frozen module in pinned memory and puts them on the card only inside ``with parked.on(device):`` (a copy of the weights to the card, nothing back: they
 do not change). ``Turn`` makes the card go to one of the builder of the pool and the step of training at a time, in the order they ask, so that what the builder puts on the card is
@@ -13,17 +13,23 @@ import torch
 
 class Parked:
     """The parameters and buffers of ``module`` (frozen) in pinned RAM; the module itself keeps its structure and is on the card only inside ``on``."""
-    def __init__(self, module):
-        self.module = module
+    def __init__(self, module, store=None, run=None):
+        """store: the dtype the floating weights wait in (half of the bytes to copy); run: the dtype they are given on the card (the module computes in it)."""
+        self.module, self.run = module, run
         self.tensors = [t for t in list(module.parameters()) + list(module.buffers())]
-        self.home = [t.data.detach().cpu().pin_memory() if torch.cuda.is_available() else t.data.detach().cpu() for t in self.tensors]
+        self.home = []
+        for t in self.tensors:
+            home = t.data.detach().cpu()
+            if store is not None and home.is_floating_point():
+                home = home.to(store)
+            self.home.append(home.pin_memory() if torch.cuda.is_available() else home)
         for tensor, home in zip(self.tensors, self.home):
             tensor.data = home                                                    # the card gets nothing until it is asked
 
     @contextlib.contextmanager
     def on(self, device):
         for tensor, home in zip(self.tensors, self.home):
-            tensor.data = home.to(device, non_blocking=True)
+            tensor.data = home.to(device, dtype=self.run if self.run is not None and home.is_floating_point() else None, non_blocking=True)
         try:
             yield self.module
         finally:

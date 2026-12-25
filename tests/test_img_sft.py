@@ -1,6 +1,7 @@
-"""The sft data without pairs on disk: the prompts of the presets, the manifest (a hash, a program, prompts), the pool in memory that slides over the records, and that all of it is
-a function of the manifest and the seed."""
+"""The sft data without pairs on disk: the prompts of the presets, the pool in memory that slides over the records of a dataset, and that all of it is a function of the dataset and
+the seed."""
 import json
+import re
 import shutil
 import warnings
 
@@ -14,6 +15,7 @@ from tokenizers import Tokenizer
 from model import build_model, load_config, train_section
 from training import data as D
 from training import imgdata as ID
+from training import imgdataset as DS
 from training import imgsft as S
 from training import imgprompt as P
 from training import imgteacher as T
@@ -25,19 +27,27 @@ TOY = ROOT / 'configs/v0id-img-test.yaml'
 
 
 # ------------------------------------------------------------------------------------------------------------------ the texts of the presets
-def test_every_preset_has_three_english_and_two_russian_texts_that_say_what_it_is_not_the_numbers():
-    assert set(T.PRESET_TEXTS) == set(T.PRESETS)
-    for name, texts in T.PRESET_TEXTS.items():
-        assert len(texts['en']) == 3 and len(texts['ru']) == 2 and set(texts['short']) == {'en', 'ru'}
-        phrasings = texts['en'] + texts['ru']
-        assert len(set(phrasings)) == len(phrasings)                                                                # the phrasings differ
-        assert all(t and not any(c.isdigit() for c in t) for t in phrasings + list(texts['short'].values()))        # a look is not described by its parameters
+def test_every_preset_has_phrases_that_say_what_it_is_not_the_numbers():
+    files = {p.name[:-len('_lab_phrases.txt')] for p in T.DEFAULT_PRESETS.glob('*_lab_phrases.txt')}
+    assert {p.name for p in T.REGISTRY.values()} == files and len(files) >= 28 and all(p.backend == 'lab' for p in T.REGISTRY.values())
+    cyrillic = lambda t: any('а' <= c <= 'я' or c == 'ё' for c in t.lower())
+    for preset in T.REGISTRY.values():
+        assert list(preset.phrases) == ['en', 'ru', 'es', 'de', 'fr']
+        for lang, phrasings in preset.phrases.items():
+            assert len(phrasings) >= 3                                                                              # the short name and at least two more
+            assert len(set(phrasings)) == len(phrasings)                                                            # the phrasings differ
+            assert all(t and not re.search(r'\d[.,]\d|%|[+-]\d', t) for t in phrasings)                              # a look is not described by its parameters (a decade is a name, not a number)
+            assert all(cyrillic(t) == (lang == 'ru') for t in phrasings)
 
 
 def test_a_program_is_said_in_several_ways_in_the_language_of_each_way():
-    five = T.variants(T.Program(presets=['vivid']))
-    assert len(five) == 5 and [v['edit'] for v in five[:3]] == T.PRESET_TEXTS['vivid']['en'] and [v['edit'] for v in five[3:]] == T.PRESET_TEXTS['vivid']['ru']
-    assert len(T.variants(T.Program())) == 4
+    vivid = T.preset_of('vivid').phrases
+    alone = T.variants(T.Program(presets=['vivid']))
+    assert [v['edit'] for v in alone] == [t for texts in vivid.values() for t in texts]                              # every phrase of the preset, language after language
+    assert [v['lang'] for v in alone] == [lang for lang, texts in vivid.items() for _ in texts] and {v['not'] for v in alone} == {v['note'] for v in alone} == {''}
+    protected = T.variants(T.Program(presets=['vivid'], exclude=['color']))
+    assert {v['lang'] for v in protected} == {'en', 'ru'} and len(protected) == len(vivid['en']) + len(vivid['ru'])       # a negation is said only in the languages that have the words for it
+    assert len(T.variants(T.Program())) == 4 and {v['lang'] for v in T.variants(T.Program())} == {'en', 'ru'}
     with_ops = T.variants(T.Program(presets=['vivid'], ops=[T.Op('exposure', 0.5)], exclude=['color'], strength=0.6))
     assert len(with_ops) == 3 and with_ops[0]['edit'] == 'vivid colours, then exposure +0.5' and with_ops[2]['edit'].endswith('затем экспозиция +0.5')
     assert [v['not'] for v in with_ops] == ['do not change the colors', 'do not change the colors', 'не менять цвета'] and with_ops[2]['note'] == 'сила 60%'
@@ -50,10 +60,10 @@ def test_a_program_is_said_in_several_ways_in_the_language_of_each_way():
     for _ in range(200):                                                                                               # every program of the sampler is said, in at least two ways
         program = T.random_program(rng, exclude_rate=0.5, strength_rate=0.5)
         said = T.variants(program)
-        assert 2 <= len(said) <= 5 and all(v['edit'] for v in said)
+        assert 2 <= len(said) <= 40 and all(v['edit'] for v in said)
 
 
-# ------------------------------------------------------------------------------------------------------------------ the manifest
+# ------------------------------------------------------------------------------------------------------------------ the dataset
 def make_photos(folder, count=14, seed=0, names=None):
     folder.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(seed)
@@ -62,35 +72,6 @@ def make_photos(folder, count=14, seed=0, names=None):
         channels = [0.5 + 0.4 * np.sin(2 * np.pi * (rng.uniform(0.5, 2) * x + rng.uniform(0.5, 2) * y) + rng.uniform(0, 6)) for _ in range(3)]
         Image.fromarray((np.clip(np.stack(channels, -1), 0, 1) * 255).astype(np.uint8)).save(folder / (names[i] if names else f'p{i:02d}.png'))
     return folder
-
-
-def test_the_manifest_holds_a_hash_a_program_and_prompts_and_nothing_else(tmp_path):
-    photos = make_photos(tmp_path / 'photos')
-    count = S.make_manifest(photos, tmp_path / 'm.jsonl', 'sft', per_source=4, seed=3, log=lambda line: None)
-    header, records = S.read_manifest(tmp_path / 'm.jsonl')
-    assert header['format'] == S.FORMAT and header['stage'] == 'sft' and header['engine'] == 'lab' and header['records'] == len(records) == count and header['sources'] == 14
-    index = json.loads(S.index_path(tmp_path / 'm.jsonl').read_text())
-    assert set(index['files']) == {r['source'] for r in records} and len(index['files']) == 14
-    for record in records:
-        assert set(record) == {'source', 'split', 'program', 'prompts'} and record['split'] in ('train', 'val') and len(record['source']) == 64 and 2 <= len(record['prompts']) <= 5
-        assert set(record['program']) == {'presets', 'ops', 'blend', 'strength', 'exclude', 'seed'} and T.Program.from_dict(record['program']) is not None
-        assert all(set(p) == {'edit', 'not', 'note', 'scene'} for p in record['prompts'])
-    assert (tmp_path / 'm.jsonl').stat().st_size < 2000 * len(records)                                                 # a line, not a picture
-
-
-def test_avif_pictures_are_photos_and_a_photo_under_the_minimum_side_is_left_out(tmp_path):
-    from PIL import features
-    if not features.check('avif'):
-        pytest.skip('this Pillow does not write AVIF')
-    folder = make_photos(tmp_path / 'p', 3)                                                                         # 96 x 80
-    Image.fromarray((np.random.default_rng(0).random((300, 400, 3)) * 255).astype(np.uint8)).save(folder / 'big.avif')
-    Image.fromarray(np.zeros((40, 50, 3), np.uint8)).save(folder / 'tiny.png')
-    assert 'big.avif' in {p.name for p in ID.list_images(folder)} and ID.cover_crop(Image.open(folder / 'big.avif'), 64, 64).shape == (64, 64, 3)
-    lines = []
-    S.make_manifest(folder, tmp_path / 'm.jsonl', 'sft', min_side=64, log=lines.append)
-    assert S.read_manifest(tmp_path / 'm.jsonl')[0]['sources'] == 4 and 'left out' in lines[0] and '1 photos' in lines[0]            # three 80 px photos and the avif, not the 40 px one
-    S.make_manifest(folder, tmp_path / 'all.jsonl', 'sft', log=lambda line: None)
-    assert S.read_manifest(tmp_path / 'all.jsonl')[0]['sources'] == 5
 
 
 def test_a_transparent_picture_is_put_on_white_not_shown_as_what_its_transparent_pixels_hold(tmp_path):
@@ -119,95 +100,30 @@ def test_a_transparent_picture_is_put_on_white_not_shown_as_what_its_transparent
     assert tuple(np.asarray(read_image(path))[5, 5]) == (255, 255, 255)                                               # the same for the picture that a user gives to edit_img.py
 
 
-def test_the_same_photos_and_seed_give_the_same_manifest_whatever_the_names_and_the_order(tmp_path):
-    names = [f'q{i:02d}.png' for i in range(14)][::-1]
-    a = make_photos(tmp_path / 'a')
-    b = make_photos(tmp_path / 'b', names=names)                                                                     # the same pictures under other names, in the reverse order
-    for folder, name in ((a, 'a.jsonl'), (b, 'b.jsonl')):
-        S.make_manifest(folder, tmp_path / name, 'sft', per_source=4, seed=3, log=lambda line: None)
-    assert (tmp_path / 'a.jsonl').read_text() == (tmp_path / 'b.jsonl').read_text()
-    S.make_manifest(a, tmp_path / 'c.jsonl', 'sft', per_source=4, seed=4, log=lambda line: None)
-    assert (tmp_path / 'c.jsonl').read_text() != (tmp_path / 'a.jsonl').read_text()
-    shutil.copy(a / 'p00.png', a / 'copy.png')                                                                       # the same picture twice is one source
-    S.make_manifest(a, tmp_path / 'd.jsonl', 'sft', per_source=4, seed=3, log=lambda line: None)
-    assert (tmp_path / 'd.jsonl').read_text() == (tmp_path / 'a.jsonl').read_text()
-
-
-def test_the_base_manifest_is_the_identity_and_a_split_is_a_function_of_the_hash(tmp_path):
-    S.make_manifest(make_photos(tmp_path / 'photos', 6), tmp_path / 'b.jsonl', 'base', log=lambda line: None)
-    header, records = S.read_manifest(tmp_path / 'b.jsonl')
-    assert header['stage'] == 'base' and len(records) == 6 and all(T.Program.from_dict(r['program']).identity and len(r['prompts']) == 4 for r in records)
-    splits = [S.split_of_hash(r['source'], 0.5) for r in records]
-    assert splits == [S.split_of_hash(r['source'], 0.5) for r in records] and {'train', 'val'} <= set(splits + ['train', 'val'])
-    assert S.split_of_hash('0' * 64, 0.02) == 'val' and S.split_of_hash('f' * 64, 0.02) == 'train'
-
-
-def test_the_validation_photos_go_into_a_folder_and_the_manifest_takes_the_split_from_where_a_file_is(tmp_path):
-    a, b = make_photos(tmp_path / 'a', 20), make_photos(tmp_path / 'b', 20)
-    moved, total = S.split_photos(a, 0.3)
-    assert 0 < moved == total < 20 and len(list((a / 'val').iterdir())) == moved and len(ID.list_images(a)) == 20          # a share by the hash; nothing is lost
-    assert S.split_photos(a, 0.3) == (0, moved)                                                                        # a second run changes nothing
-    assert S.split_photos(b, 0.3) == (moved, moved) and sorted(p.name for p in (b / 'val').iterdir()) == sorted(p.name for p in (a / 'val').iterdir())     # the same photos
-    selected = {S.sha256_file(p) for p in (a / 'val').iterdir()}
-    assert all(S.split_of_hash(S.sha256_file(p), 0.3) == 'train' for p in ID.list_images(a) if p.parent == a)
-    lines = []
-    S.make_manifest(a, tmp_path / 'm.jsonl', 'sft', validation_fraction=0.9, log=lines.append)                           # the fraction is not used: the folder decides
-    header, records = S.read_manifest(tmp_path / 'm.jsonl')
-    assert header['validation'] == 'the folder val/' and {r['source'] for r in records if r['split'] == 'val'} == selected and 'for validation (the folder val/)' in lines[0]
-    assert {r['split'] for r in records if r['source'] not in selected} == {'train'}
-    S.make_manifest(make_photos(tmp_path / 'c', 20), tmp_path / 'h.jsonl', 'sft', validation_fraction=0.3, log=lambda line: None)       # no val/: the hash decides, as split_photos does
-    assert {r['source'] for r in S.read_manifest(tmp_path / 'h.jsonl')[1] if r['split'] == 'val'} == selected
-    (a / 'val' / 'same.png').write_bytes(next(p for p in ID.list_images(a) if p.parent == a).read_bytes())               # a photo in both places is one source, in one split
-    S.make_manifest(a, tmp_path / 'd.jsonl', 'sft', log=lambda line: None)
-    both = S.read_manifest(tmp_path / 'd.jsonl')[1]
-    assert len({r['source'] for r in both}) == 20 and all(len({r['split'] for r in both if r['source'] == s}) == 1 for s in {r['source'] for r in both})
-    clash = make_photos(tmp_path / 'clash', 2)
-    (clash / 'val').mkdir()
-    shutil.copy(clash / 'p01.png', clash / 'val' / 'p00.png')                                                          # val/ already has a different picture of the name p00.png
-    with pytest.raises(FileExistsError, match='two photos of one name'):
-        S.split_photos(clash, 1.0)
-    assert (clash / 'p00.png').exists()                                                                                # nothing was overwritten
-
-
-def test_a_stream_takes_the_split_of_a_record_and_falls_back_to_the_hash_for_an_older_manifest(tiny, tmp_path):
+def test_a_stream_takes_the_split_of_a_record(tiny):
     stream = stream_of(tiny)
-    header, records = S.read_manifest(tiny['manifest'])
-    assert {r['source'] for r in stream.val} == {r['source'] for r in records if r['split'] == 'val'}
-    older = tmp_path / 'old.jsonl'
-    shutil.copy(S.index_path(tiny['manifest']), S.index_path(older))
-    with older.open('w', encoding='utf-8') as out:
-        out.write(json.dumps(header) + '\n')
-        for r in records:
-            out.write(json.dumps({k: v for k, v in r.items() if k != 'split'}, ensure_ascii=False) + '\n')
-    fallback = S.SftStream(older, tiny['builder'], validation_fraction=0.2, pool=6, rotate=2, batch_size=3, seed=1, log=None)
-    assert {r['source'] for r in fallback.val} == {r['source'] for r in stream.val}                                      # the same fraction, the same photos
+    header, records, _ = DS.read(tiny['dataset'])
+    assert {r['source'] for r in stream.val} == {r['source'] for r in records if r['split'] == 'val'} and stream.val
+    assert {r['source'] for r in stream.train}.isdisjoint({r['source'] for r in stream.val})
 
 
-def test_a_stream_pretrains_too_the_base_manifest_is_the_identity_with_four_phrasings(tiny, tmp_path):
-    manifest = tmp_path / 'base.jsonl'
-    S.make_manifest(tiny['photos'], manifest, 'base', validation_fraction=0.2, log=lambda line: None)
+def test_a_stream_pretrains_too_the_base_dataset_is_the_identity_with_four_phrasings(tiny, tmp_path):
+    dataset = tmp_path / 'base'
+    DS.build(tiny['photos'], dataset, stage='base', validation_fraction=0.2, log=lambda line: None)
     out = tmp_path / 'run'
-    imgtrain.main(['--config', str(TOY), '--manifest', str(manifest), '--tokenizer', str(tiny['base'] / 'tok.json'), '--out', str(out), '--device', 'cpu', '--steps', '4',
+    imgtrain.main(['--config', str(TOY), '--dataset', str(dataset), '--tokenizer', str(tiny['base'] / 'tok.json'), '--out', str(out), '--device', 'cpu', '--steps', '4',
                    '--warmup', '1', '--eval-every', '2', '--log-every', '1', '--batch-size', '3', '--pool', '8', '--rotate', '1', '--eval-examples', '0', '--stage', 'base'])
     payload = torch.load(out / 'last.pt', map_location='cpu', weights_only=False)
     assert payload['stage'] == 'base' and payload['meta']['stage'] == 'base' and payload['step'] == 4
-    stream = S.SftStream(manifest, tiny['builder'], pool=8, rotate=1, batch_size=3, seed=1, log=None)
+    stream = S.SftStream(dataset, tiny['builder'], pool=8, rotate=1, batch_size=3, seed=1, log=None)
     batch = stream.batch(0)
     assert float((batch['z_x'] - batch['z_y']).abs().max()) < 0.05                                                      # the target is the source (quantized to 8 bits before it is encoded)
-    assert all(T.Program.from_dict(r['program']).identity for r in stream.train + stream.val) and not list(tmp_path.rglob('*.npz'))
+    assert all(T.Program.from_dict(r['program']).identity and len(r['prompts']) == 4 for r in stream.train + stream.val) and not list(tmp_path.rglob('*.npz'))
     stream.close()
 
 
-def test_split_val_is_a_mode_of_the_trainer(tmp_path, capsys):
-    photos = make_photos(tmp_path / 'photos', 12)
-    imgtrain.main(['--config', str(TOY), '--split-val', str(photos), '--validation-fraction', '0.4'])
-    assert 'moved into val/' in capsys.readouterr().out and (photos / 'val').is_dir() and len(ID.list_images(photos)) == 12
-
-
-def test_the_photos_of_a_manifest_are_checked_against_their_hash(tmp_path, tiny):
-    photo = next(iter(tiny['index']['files'].values()))
-    path = tiny['photos'] / photo
-    sha = next(k for k, v in tiny['index']['files'].items() if v == photo)
+def test_the_photos_of_a_dataset_are_checked_against_their_hash(tiny):
+    sha, path = next(iter(DS.photos_of(tiny['dataset'].parent).items()))
     assert S.sha256_file(path) == sha
     bytes_ = path.read_bytes()
     try:
@@ -221,27 +137,57 @@ def test_the_photos_of_a_manifest_are_checked_against_their_hash(tmp_path, tiny)
 # ------------------------------------------------------------------------------------------------------------------ the pool
 @pytest.fixture(scope='module')
 def tiny(tmp_path_factory):
-    """Fourteen small photos, the manifest of them, a vocabulary trained on its prompts, and the builder of the toy model on the CPU."""
+    """Fourteen small photos, the dataset of them, a vocabulary trained on its prompts, and the builder of the toy model on the CPU."""
     base = tmp_path_factory.mktemp('sft')
     photos = make_photos(base / 'photos')
-    manifest = base / 'm.jsonl'
-    S.make_manifest(photos, manifest, 'sft', per_source=4, seed=1, validation_fraction=0.2, log=lambda line: None)
-    imgtrain.main(['--config', str(TOY), '--build-tokenizer', '--manifest', str(manifest), '--tokenizer', str(base / 'tok.json'), '--synthetic', '200', '--vocab-size', '700'])
+    dataset = base / 'ds'
+    DS.build(photos, dataset, stage='sft', per_source=4, seed=1, validation_fraction=0.2, log=lambda line: None)
+    imgtrain.main(['--config', str(TOY), '--build-tokenizer', '--dataset', str(dataset), '--tokenizer', str(base / 'tok.json'), '--synthetic', '200', '--vocab-size', '700'])
     tokenizer = Tokenizer.from_file(str(base / 'tok.json'))
     cfg = load_config(TOY, vocab_size=tokenizer.get_vocab_size())
     hasher, vhasher = P.BankHasher(tokenizer, cfg.bank), P.VGramHasher(tokenizer, cfg.vbank) if cfg.vbank is not None else None
-    builder = S.Builder(cfg, tokenizer, hasher, vhasher, make_codec(cfg), make_radio(cfg), (64, 64), 'cpu', 'lab', empty_scene=0.5)
-    return {'base': base, 'photos': photos, 'manifest': manifest, 'tokenizer': tokenizer, 'cfg': cfg, 'builder': builder, 'index': json.loads(S.index_path(manifest).read_text())}
+    builder = S.Builder(cfg, tokenizer, hasher, vhasher, make_codec(cfg), make_radio(cfg), (64, 64), 'cpu', empty_scene=0.5)
+    return {'base': base, 'photos': photos, 'dataset': DS.locate(dataset), 'tokenizer': tokenizer, 'cfg': cfg, 'builder': builder}
 
 
 def stream_of(tiny, **kw):
-    options = dict(validation_fraction=0.2, pool=6, rotate=2, batch_size=3, seed=1, lookahead=4, log=None)
+    options = dict(pool=6, rotate=2, batch_size=3, seed=1, lookahead=4, log=None)
     options.update(kw)
-    return S.SftStream(tiny['manifest'], tiny['builder'], **options)
+    return S.SftStream(tiny['dataset'], tiny['builder'], **options)
 
 
 def same(a, b):
     return a.keys() == b.keys() and all(torch.equal(a[k], b[k]) for k in a)
+
+
+def test_the_target_of_an_identity_record_is_the_latents_of_its_source_not_another_pass_of_the_encoder(tiny):
+    builder = tiny['builder']
+    stream = stream_of(tiny)
+    record = next(r for r in stream.train if r['program']['presets'] == [] and r['program']['ops'] == [])
+    source = builder.source(stream.path_of(record['source']), record['source'])
+    calls = []
+    original = builder.codec.encode
+    builder.codec.encode = lambda *a, **k: (calls.append(1), original(*a, **k))[1]
+    try:
+        entry = builder.entry(record, source)
+    finally:
+        builder.codec.encode = original
+    assert not calls and np.array_equal(entry['arrays']['z_y'], entry['arrays']['z_x'])                                          # the encoder was not asked again
+    y = torch.from_numpy(entry['arrays']['y_img']).permute(2, 0, 1)[None].float() / 255.0
+    np.testing.assert_allclose(entry['arrays']['z_y'], original(y * 2 - 1)[0][0].half().numpy(), atol=2e-3)                          # and it is what the encoder gives for it
+    other = next(r for r in stream.train if r['program']['presets'])
+    assert not np.array_equal(builder.entry(other, builder.source(stream.path_of(other['source']), other['source']))['arrays']['z_y'], source['z_x'])
+
+
+def test_the_batches_are_the_same_for_any_number_of_threads_that_make_the_records(tiny):
+    one, many = stream_of(tiny, workers=1, source_jitter=0.5), stream_of(tiny, workers=4, source_jitter=0.5)
+    try:
+        for step in (0, 1, 2, 3):
+            assert same(one.batch(step), many.batch(step))                                                                       # a record is a function of its position alone
+        assert len(many._threads) == 4 and len({t.ident for t in many._threads}) == 4
+    finally:
+        one.close(), many.close()
+    assert not any(t.is_alive() for t in many._threads)                                                                          # closing stops all of them
 
 
 def test_the_order_the_window_and_the_draw_are_functions_of_the_seed(tiny):
@@ -353,22 +299,24 @@ def test_a_jitter_is_a_mild_program_of_one_to_three_distinct_operations_within_t
 
 
 def test_a_command_typed_differently_says_the_same_in_the_same_language():
-    texts = list(T.PRESET_TEXTS['warm_sunset']['en']) + list(T.PRESET_TEXTS['warm_sunset']['ru']) + ['leave it as it is', 'mix warm_sunset and cool_matte with weight 0.70, then exposure +0.5']
-    prefixes = [p for language in T.NOISE_PREFIXES.values() for p in language]
-    for text in texts:
+    warm = T.preset_of('warm_sunset').phrases
+    texts = [(lang, t) for lang, said in warm.items() for t in said] + [('en', 'leave it as it is'), ('en', 'mix warm_sunset and cool_matte with weight 0.70, then exposure +0.5')]
+    for lang, text in texts:
         seen = set()
         for seed in range(300):
-            out = T.say_differently(text, np.random.default_rng(seed))
+            out = T.say_differently(text, np.random.default_rng(seed), lang)
             core = out.lower().rstrip('.!')
-            for prefix in prefixes:
+            for prefix in T.NOISE_PREFIXES.get(lang, []):
                 core = core[len(prefix):] if core.startswith(prefix) else core
-            assert core == text.lower().rstrip('.!') and out == T.say_differently(text, np.random.default_rng(seed))
+            assert core == text.lower().rstrip('.!') and out == T.say_differently(text, np.random.default_rng(seed), lang)
             seen.add(out)
-        assert len(seen) >= 10
-    english = {T.say_differently('vivid colours', np.random.default_rng(s)) for s in range(200)}
-    russian = {T.say_differently('яркие сочные цвета', np.random.default_rng(s)) for s in range(200)}
+        assert len(seen) >= (10 if lang in T.NOISE_PREFIXES else 4)                                              # the openings, the case and the ending; without openings the case and the ending
+    english = {T.say_differently('vivid colours', np.random.default_rng(s), 'en') for s in range(200)}
+    russian = {T.say_differently('яркие сочные цвета', np.random.default_rng(s), 'ru') for s in range(200)}
+    german = {T.say_differently('lebendige Farben', np.random.default_rng(s), 'de') for s in range(200)}
     assert any(o.startswith(('please', 'Please', 'can you', 'i want', 'just', 'make it:', 'hey,')) for o in english)
     assert any(o.lower().startswith(tuple(T.NOISE_PREFIXES['ru'])) for o in russian) and not any(o.lower().startswith(tuple(T.NOISE_PREFIXES['en'])) for o in russian)
+    assert all(o.lower().rstrip('.!') == 'lebendige farben' for o in german)                                    # a language without openings changes only the case and the ending
 
 
 def test_the_source_is_changed_by_a_drawn_jitter_and_the_target_is_made_from_the_changed_source(tiny):
@@ -401,15 +349,15 @@ def test_the_source_is_changed_by_a_drawn_jitter_and_the_target_is_made_from_the
 
 def test_the_command_is_typed_differently_with_a_probability_and_never_in_validation(tiny):
     builder = tiny['builder']
-    noisy = S.Builder(tiny['cfg'], tiny['tokenizer'], builder.hasher, builder.vhasher, builder.codec, builder.radio, (64, 64), 'cpu', 'lab', 0.0, prompt_noise=1.0)
-    quiet = S.Builder(tiny['cfg'], tiny['tokenizer'], builder.hasher, builder.vhasher, builder.codec, builder.radio, (64, 64), 'cpu', 'lab', 0.0, prompt_noise=0.0)
+    noisy = S.Builder(tiny['cfg'], tiny['tokenizer'], builder.hasher, builder.vhasher, builder.codec, builder.radio, (64, 64), 'cpu', 0.0, prompt_noise=1.0)
+    quiet = S.Builder(tiny['cfg'], tiny['tokenizer'], builder.hasher, builder.vhasher, builder.codec, builder.radio, (64, 64), 'cpu', 0.0, prompt_noise=0.0)
     stream = stream_of(tiny)
     entry = stream.build(0)
     plain = quiet.item(entry, np.random.default_rng(1), 0)
     assert torch.equal(noisy.item(entry, None, 0)['ids'], plain['ids']) and torch.equal(quiet.item(entry, np.random.default_rng(9), 0)['ids'], plain['ids'])
     assert sum(not torch.equal(noisy.item(entry, np.random.default_rng(s), 0)['ids'], plain['ids']) for s in range(30)) >= 15                       # most draws type it differently
     assert torch.equal(noisy.item(entry, np.random.default_rng(4), 0)['ids'], noisy.item(entry, np.random.default_rng(4), 0)['ids'])            # and the same draw the same way
-    texts = imgtrain.manifest_texts(tiny['manifest'])
+    texts = imgtrain.dataset_texts(tiny['dataset'])
     assert any(t.startswith(tuple(p for language in T.NOISE_PREFIXES.values() for p in language)) for t in texts)                                   # the vocabulary hears it too
     stream.close()
 
@@ -439,40 +387,23 @@ def test_the_validation_set_is_fixed_and_made_from_the_validation_photos_only(ti
     assert set(sources) == {r['source'] for r in stream.val}
 
 
-def test_an_engine_that_is_not_the_manifests_is_refused_and_a_missing_photo_is_said(tiny, tmp_path):
-    other = S.Builder(tiny['cfg'], tiny['tokenizer'], tiny['builder'].hasher, tiny['builder'].vhasher, tiny['builder'].codec, tiny['builder'].radio, (64, 64), 'cpu', 'imagemagick')
-    with pytest.raises(ValueError, match="engine 'lab'"):
-        S.SftStream(tiny['manifest'], other)
-    stream = stream_of(tiny, photos=tmp_path / 'nowhere')
-    with pytest.raises(FileNotFoundError):
-        stream.build(0)
-
-
-@pytest.mark.skipif(shutil.which('convert') is None, reason='ImageMagick is not installed')
-def test_the_imagemagick_manifest_keeps_the_programs_it_has_a_command_for_and_makes_their_pictures(tiny, tmp_path):
-    manifest = tmp_path / 'im.jsonl'
-    S.make_manifest(tiny['photos'], manifest, 'sft', per_source=6, seed=2, engine='imagemagick', log=lambda line: None)
-    header, records = S.read_manifest(manifest)
-    assert header['engine'] == 'imagemagick' and records
-    for record in records:
-        T.imagemagick_command(T.Program.from_dict(record['program']), 'x', 'y')                                      # none raises: the others are left out
-    builder = S.Builder(tiny['cfg'], tiny['tokenizer'], tiny['builder'].hasher, tiny['builder'].vhasher, tiny['builder'].codec, tiny['builder'].radio, (64, 64), 'cpu', 'imagemagick')
-    stream = S.SftStream(manifest, builder, 0.2, 6, 2, 3, 1, tiny['photos'], log=None)
-    graded = [r for r in stream.train if not T.Program.from_dict(r['program']).identity]
-    assert graded
-    entry = stream.builder.entry(graded[0], stream.builder.source(stream.path_of(graded[0]['source']), graded[0]['source']))
-    exact = tiny['builder'].entry(graded[0], tiny['builder'].source(stream.path_of(graded[0]['source']), graded[0]['source']))
-    assert entry['arrays']['y_img'].shape == exact['arrays']['y_img'].shape == (64, 64, 3)
-    assert not np.array_equal(entry['arrays']['y_img'], exact['arrays']['y_img'])                                  # another engine, another picture
-    stream.close()
+def test_a_dataset_without_its_photos_is_refused_and_a_dataset_runs_from_wherever_it_is_put(tiny, tmp_path):
+    moved = tmp_path / 'moved'
+    shutil.copytree(tiny['dataset'].parent, moved)
+    stream = S.SftStream(moved, tiny['builder'], pool=6, rotate=2, batch_size=3, seed=1, lookahead=4, log=None)         # nothing in the file names the place it was made at
+    assert stream.path_of(stream.train[0]['source']).parent == moved / DS.DATA
+    shutil.rmtree(moved / DS.DATA)
+    with pytest.raises(FileNotFoundError, match='photos of the dataset'):
+        S.SftStream(moved, tiny['builder'], pool=6, rotate=2, batch_size=3, seed=1, log=None)
 
 
 # ------------------------------------------------------------------------------------------------------------------ the vocabulary and the run
 def test_a_vocabulary_trained_on_the_prompts_says_a_preset_in_few_tokens(tiny, tmp_path):
     plain = D.train_tokenizer(imgtrain.synthesize_texts(200, 0), 700)
-    text = T.PRESET_TEXTS['warm_sunset']['en'][1]
+    text = T.preset_of('warm_sunset').phrases['en'][1]
     assert len(tiny['tokenizer'].encode(text).ids) < len(plain.encode(text).ids)                                     # (700 tokens and 14 photos here; the 100-photo vocabulary halves the mean length)
-    assert set(imgtrain.manifest_texts(tiny['manifest'])) >= set(T.PRESET_TEXTS['vivid']['en'])
+    said = {text for record in DS.read(tiny['dataset'])[1] for prompt in record['prompts'] for key, text in prompt.items() if text and key != 'lang'}
+    assert said and set(imgtrain.dataset_texts(tiny['dataset'])) >= said                                                                              # every text of the prompts is in the corpus of the vocabulary
 
 
 def test_the_token_tables_of_a_checkpoint_follow_the_strings_of_the_tokens_when_the_vocabulary_changes(tiny):
@@ -497,32 +428,37 @@ def test_the_token_tables_of_a_checkpoint_follow_the_strings_of_the_tokens_when_
     assert torch.equal(again['state']['embedding.weight'], fresh['embedding.weight'] + 1)                         # the same vocabulary: untouched
 
 
-def test_the_train_section_names_the_manifest_and_the_size_of_the_pool(tmp_path):
+def test_the_train_section_names_the_dataset_the_presets_and_the_size_of_the_pool(tmp_path):
     data = yaml.safe_load(TOY.read_text())
-    data['train'].update({'manifest': 'runs/sft/manifest.jsonl', 'photos': 'photos', 'pool': 50, 'rotate': 5})
+    data['train'].update({'dataset': 'runs/sft/dataset', 'presets': ['presets', 'presets/imagemagick'], 'pool': 50, 'rotate': 5})
     config = tmp_path / 'c.yaml'
     config.write_text(yaml.safe_dump(data))
     section = train_section(config)
-    assert (section['manifest'], section['pool'], section['rotate']) == ('runs/sft/manifest.jsonl', 50, 5)
+    assert (section['dataset'], section['pool'], section['rotate']) == ('runs/sft/dataset', 50, 5)
     args = imgtrain.parse_args(['--config', str(config), '--tokenizer', 'tok.json'])
-    assert str(args.manifest) == 'runs/sft/manifest.jsonl' and args.pool == 50 and args.cache is None and args.mode == 'train'          # a manifest replaces the cache
+    assert str(args.dataset) == 'runs/sft/dataset' and args.pool == 50 and args.mode == 'train'
+    assert [str(f) for f in args.presets] == ['presets', 'presets/imagemagick']
+    assert [str(f) for f in imgtrain.parse_args(['--config', str(config), '--tokenizer', 'tok.json', '--presets', 'mine']).presets] == ['mine']
     assert imgtrain.parse_args(['--config', str(config), '--tokenizer', 't', '--pool', '8']).pool == 8
     assert section['random_crop'] is True and imgtrain.parse_args(['--config', str(config), '--tokenizer', 't']).random_crop is True                  # a random crop is the default
     assert imgtrain.parse_args(['--config', str(config), '--tokenizer', 't', '--no-random-crop']).random_crop is False
     assert (section['source_jitter'], section['prompt_noise']) == (0.5, 0.3) and imgtrain.parse_args(['--config', str(config), '--tokenizer', 't', '--source-jitter', '0']).source_jitter == 0
-    for key, value in (('pool', 0), ('rotate', -1), ('manifest', 3), ('random_crop', 'yes'), ('source_jitter', 1.5), ('prompt_noise', -0.1), ('prompt_noise', True)):
+    for key, value in (('pool', 0), ('rotate', -1), ('dataset', 3), ('presets', 3), ('presets', []), ('random_crop', 'yes'), ('source_jitter', 1.5), ('prompt_noise', -0.1), ('prompt_noise', True)):
         broken = yaml.safe_load(TOY.read_text())
         broken['train'][key] = value
         config.write_text(yaml.safe_dump(broken))
         with pytest.raises(ValueError, match=key):
             train_section(config)
     with pytest.raises(SystemExit):
-        imgtrain.parse_args(['--config', str(TOY), '--make-manifest', 'photos'])                                     # it needs --out
+        imgtrain.parse_args(['--config', str(TOY), '--make-dataset', 'photos'])                                      # it needs --out
+    for gone in ('--make-manifest', '--split-val', '--manifest', '--photos', '--engine'):
+        with pytest.raises(SystemExit):
+            imgtrain.parse_args(['--config', str(TOY), gone, 'x'])
 
 
-def test_training_from_a_manifest_runs_validates_and_keeps_no_pairs(tiny, tmp_path):
+def test_training_from_a_dataset_runs_validates_and_keeps_no_pairs(tiny, tmp_path):
     out = tmp_path / 'run'
-    imgtrain.main(['--config', str(TOY), '--manifest', str(tiny['manifest']), '--tokenizer', str(tiny['base'] / 'tok.json'), '--out', str(out), '--device', 'cpu', '--steps', '6',
+    imgtrain.main(['--config', str(TOY), '--dataset', str(tiny['dataset'].parent), '--tokenizer', str(tiny['base'] / 'tok.json'), '--out', str(out), '--device', 'cpu', '--steps', '6',
                    '--warmup', '1', '--eval-every', '3', '--log-every', '1', '--batch-size', '4', '--pool', '12', '--rotate', '3', '--validation-fraction', '0.2',
                    '--eval-examples', '4', '--stage', 'sft'])
     payload = torch.load(out / 'last.pt', map_location='cpu', weights_only=False)

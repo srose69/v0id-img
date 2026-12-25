@@ -1,0 +1,26 @@
+# The look of the film Fuji Provia 100F (slide film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into fuji_provia_100f_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Fuji Provia 100F
+Fuji Provia 100F film look
+shot on Fuji Provia 100F
+make it look like Fuji Provia 100F, a slide film
+[ru]
+Fuji Provia 100F
+плёнка Fuji Provia 100F
+снято на Fuji Provia 100F
+сделай как на Fuji Provia 100F, слайд-плёнка
+[es]
+Fuji Provia 100F
+aspecto de película Fuji Provia 100F
+fotografiado con Fuji Provia 100F
+que parezca Fuji Provia 100F, película de diapositivas
+[de]
+Fuji Provia 100F
+Fuji Provia 100F-Filmlook
+aufgenommen auf Fuji Provia 100F
+lass es wie Fuji Provia 100F aussehen, ein Diafilm
+[fr]
+Fuji Provia 100F
+look pellicule Fuji Provia 100F
+photographié sur Fuji Provia 100F
+donne l'aspect de Fuji Provia 100F, une pellicule diapositive

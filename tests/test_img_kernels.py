@@ -1,4 +1,5 @@
 """The CUDA kernels of v0id-img inference (primitives/cuda/img.cuh through dynamik/cuda_img.py and models/img/fast.py) against the PyTorch blocks."""
+import copy
 import math
 import shutil
 
@@ -356,8 +357,8 @@ def toy_model(seed=0, cfg=None):
     torch.manual_seed(seed)
     model = build_model(cfg).to(CUDA).eval()
     with torch.no_grad():                                                                     # the weak start is nearly the identity: make every part act
-        for p in model.parameters():
-            if p.dim() > 1:
+        for name, p in model.named_parameters():
+            if p.dim() > 1 and 'bank' not in name:                                            # the rows of the banks start at unit rms already
                 p.mul_(2.0)
         for block in model.blocks:
             block.delta[:, 2].normal_(0, 0.5)
@@ -404,11 +405,13 @@ def test_a_half_model_runs_with_kernels():
     model, cfg = toy_model(2)
     batch = make_batch(cfg)
     reference = run(model, batch)
-    model.half().enable_kernels()
+    plain = copy.deepcopy(model).half()
     batch16 = dict(batch, noisy=batch['noisy'].half(), source=batch['source'].half(), radio=batch['radio'].half())
+    floor = (run(plain, batch16) - reference).abs().mean() / reference.abs().mean()           # half precision of PyTorch itself: the router may choose another expert for a token whose scores are close
+    model.half().enable_kernels()
     out = run(model, batch16)
     assert torch.isfinite(out).all()
-    assert (out - reference).abs().mean() / reference.abs().mean() < 0.08                      # half precision against float32: the router may choose another expert for a token whose scores are close
+    assert (out - reference).abs().mean() / reference.abs().mean() < 1.5 * floor + 0.02       # the kernels are no further from float32 than the half model of PyTorch is
 
 
 def test_an_nvfp4_qat_model_runs_with_kernels():

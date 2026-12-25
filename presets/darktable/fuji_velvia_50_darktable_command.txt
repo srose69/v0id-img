@@ -1,0 +1,2 @@
+darktable-cli {src} presets/darktable/fuji_velvia_50_darktable.xmp {dst} --core --configdir {tmp}/dt --library :memory:
+timeout: 180

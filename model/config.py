@@ -266,9 +266,15 @@ class SigmaConfig:
 
 
 @dataclass
+class NoiseConfig:
+    beta: float = 1.0                # the amplitude spectrum of the start noise is f^-beta over the latent grid: 0 white, 1 (the default) the spectrum of a picture (power 1/f^2)
+
+
+@dataclass
 class FlowConfig:
     steps: int = 28
     sigma: SigmaConfig = field(default_factory=SigmaConfig)
+    noise: NoiseConfig = field(default_factory=NoiseConfig)
 
 
 @dataclass
@@ -438,8 +444,9 @@ def config_from_dict(data):
     cfg.init = _build(InitConfig, data.pop('init', None), 'init')
     cfg.effort = _effort(data.pop('effort', None))
     flow = dict(data.pop('flow', None) or {})
-    cfg.flow = _build(FlowConfig, {k: v for k, v in flow.items() if k != 'sigma'}, 'flow')
+    cfg.flow = _build(FlowConfig, {k: v for k, v in flow.items() if k not in ('sigma', 'noise')}, 'flow')
     cfg.flow.sigma = _build(SigmaConfig, flow.get('sigma'), 'flow.sigma')
+    cfg.flow.noise = _build(NoiseConfig, flow.get('noise'), 'flow.noise')
     top = _build(ImgConfig, {k: v for k, v in data.items()}, 'config')
     for name in ('arch', 'name', 'vocab_size', 'dim', 'embedding_dim', 'norm_eps', 'deep_supervision'):
         setattr(cfg, name, getattr(top, name))
@@ -460,6 +467,16 @@ def _read(source):
     text = Path(source).read_text(encoding='utf-8') if Path(str(source)).suffix in (
         '.yaml', '.yml', '.json') and Path(source).exists() else str(source)
     return yaml.safe_load(text)
+
+
+def stored_config(data):
+    """The config that a checkpoint or a bundle stored -> ImgConfig. One that was made before ``flow.noise`` existed was trained, and is sampled, with white noise: the default of a YAML that does not
+    name it (coloured) is not what such a model learned."""
+    data = dict(data)
+    flow = dict(data.get('flow') or {})
+    flow.setdefault('noise', {'beta': 0.0})
+    data['flow'] = flow
+    return config_from_dict(data)
 
 
 def load_config(source, **overrides):
@@ -666,20 +683,23 @@ def validate(c):
         raise ValueError('flow.steps must be >= 1')
     if c.flow.sigma.dist != 'logit_normal' or c.flow.sigma.std <= 0:
         raise ValueError('flow.sigma must be logit_normal with std > 0')
+    beta = c.flow.noise.beta
+    if isinstance(beta, bool) or not isinstance(beta, (int, float)) or not 0 <= beta <= 3:
+        raise ValueError(f'flow.noise.beta must be a number in [0, 3], got {beta!r}')
 
 
 # ------------------------------------------------------------------------------------------------------------------ train section
 TRAIN_DEFAULTS = {
     'stage': 'base', 'optim': 'adamw', 'steps': 10000, 'warmup': 200, 'batch_size': 1, 'grad_accum': 4, 'crop': [512, 288],
-    'lr': 3e-4, 'muon_lr': 0.02, 'weight_decay': 0.01, 'clip': 1.0, 'qat_scale': None, 'qat_grad': None,
+    'lr': 3e-4, 'muon_lr': 0.02, 'weight_decay': 0.01, 'clip': 1.0, 'qat_scale': None, 'qat_grad': None, 'qat_backward_chunk': None,
     'empty_rate': {'scene': 0.5, 'not': 0.5, 'note': 0.5},
-    'loss': {'fm': 1.0, 'color': {'lab': 0.5, 'de': 0.5, 'stats': 0.25, 'sigma_cut': 0.5, 'crop_tokens': 16}, 'stat_head': 0.1, 'align': 0.1},
-    'checkpoint': 'block', 'kernels': True, 'effort_mix': None, 'vbank_fit': 256, 'cache_in_ram': False, 'prefetch': 10, 'validation_fraction': 0.02, 'eval_every': 500, 'eval_examples': 64, 'patience': 8, 'log_every': 25, 'seed': 42,
-    'threads': 2,
-    'vae': None, 'radio': None, 'trust_remote_code': False, 'cache': None, 'tokenizer': None, 'out': None,
-    'manifest': None, 'photos': None, 'presets': None, 'pool': 100, 'rotate': 1, 'random_crop': True, 'source_jitter': 0.5, 'prompt_noise': 0.3, 'park_encoders': True,
+    'loss': {'fm': 1.0, 'color': {'lab': 0.5, 'de': 0.5, 'stats': 0.25, 'sigma_cut': 0.5, 'crop_tokens': 16}, 'stat_head': 0.1, 'align': 0.1,
+             'anchor': {'weight': 0.0, 'color': 0.0, 'position': 0.0, 'per_token': 6.0, 'radius': 4, 'coverage': 0.98, 'tolerance': 16.0}},
+    'checkpoint': 'block', 'kernels': True, 'effort_mix': None, 'vbank_fit': 256, 'validation_fraction': 0.02, 'eval_every': 500, 'eval_examples': 64, 'patience': 8, 'log_every': 25, 'seed': 42,
+    'vae': None, 'radio': None, 'trust_remote_code': False, 'tokenizer': None, 'out': None,
+    'dataset': None, 'presets': None, 'pool': 100, 'rotate': 1, 'workers': 4, 'random_crop': True, 'source_jitter': 0.5, 'prompt_noise': 0.3, 'park_encoders': True,
 }
-PATH_KEYS = ('vae', 'radio', 'cache', 'tokenizer', 'out', 'manifest', 'photos', 'presets')
+PATH_KEYS = ('vae', 'radio', 'tokenizer', 'out', 'dataset')
 
 
 def _merge(defaults, given, where):
@@ -710,17 +730,23 @@ def train_section(source):
         raise ValueError(f'train.optim must be one of {OPTIMS}, got {section["optim"]!r}')
     if section['checkpoint'] not in CHECKPOINTS:
         raise ValueError(f'train.checkpoint must be one of {CHECKPOINTS}, got {section["checkpoint"]!r}')
-    for key in ('kernels', 'cache_in_ram', 'trust_remote_code', 'random_crop', 'park_encoders'):
+    for key in ('kernels', 'trust_remote_code', 'random_crop', 'park_encoders'):
         if not isinstance(section[key], bool):
             raise ValueError(f'train.{key} must be true or false')
     if section['qat_grad'] not in (None, 'e5m2', 'e4m3'):
         raise ValueError(f'train.qat_grad must be null, e5m2 or e4m3, got {section["qat_grad"]!r}')
+    chunk = section['qat_backward_chunk']
+    if chunk is not None and chunk != 'auto' and (isinstance(chunk, bool) or not isinstance(chunk, int) or chunk < 1):
+        raise ValueError(f'train.qat_backward_chunk must be null, auto or a positive number of rows, got {chunk!r}')
     for key in ('source_jitter', 'prompt_noise'):
         if isinstance(section[key], bool) or not isinstance(section[key], (int, float)) or not 0 <= section[key] <= 1:
             raise ValueError(f'train.{key} must be a share in [0, 1]')
     for key in PATH_KEYS:
         if section[key] is not None and not (isinstance(section[key], str) and section[key].strip()):
             raise ValueError(f'train.{key} must be a path (or a hub id for vae and radio) as a string, or null')
+    folders = section['presets']
+    if folders is not None and not (isinstance(folders, str) and folders.strip() or isinstance(folders, list) and folders and all(isinstance(f, str) and f.strip() for f in folders)):
+        raise ValueError('train.presets must be a folder of presets, or a list of them, as strings, or null')
     mix = section['effort_mix']
     if mix is not None and (not isinstance(mix, dict) or not mix or any(not isinstance(v, (int, float)) or isinstance(v, bool) or v < 0 for v in mix.values())
                             or sum(mix.values()) <= 0):
@@ -728,13 +754,17 @@ def train_section(source):
     crop = section['crop']
     if not (isinstance(crop, (list, tuple)) and len(crop) == 2 and all(isinstance(v, int) and v >= 16 and v % 16 == 0 for v in crop)):
         raise ValueError('train.crop must be [width, height] in pixels, both a multiple of 16')
-    for key in ('steps', 'batch_size', 'grad_accum', 'eval_every', 'log_every', 'vbank_fit', 'pool', 'rotate'):
+    for key in ('steps', 'batch_size', 'grad_accum', 'eval_every', 'log_every', 'vbank_fit', 'pool', 'rotate', 'workers'):
         _positive(section[key], f'train.{key}')
     if not 0 <= section['warmup'] < section['steps']:
         raise ValueError('train.warmup must satisfy 0 <= warmup < steps')
-    for key in ('patience', 'eval_examples', 'prefetch'):
+    for key in ('patience', 'eval_examples'):
         if not isinstance(section[key], int) or section[key] < 0:
             raise ValueError(f'train.{key} must be a non-negative integer')
+    anchor = section['loss']['anchor']
+    if any(isinstance(anchor[k], bool) or not isinstance(anchor[k], (int, float)) for k in anchor) or min(anchor['weight'], anchor['color'], anchor['position']) < 0 \
+            or anchor['per_token'] <= 0 or not isinstance(anchor['radius'], int) or not 1 <= anchor['radius'] <= 16 or not 0 < anchor['coverage'] <= 1 or not 1 <= anchor['tolerance'] <= 64:
+        raise ValueError('train.loss.anchor needs weight, color and position >= 0, per_token > 0, radius an integer of 1 to 16 pixels, coverage in (0, 1] and tolerance of 1 to 64 pixels')
     for key, rate in section['empty_rate'].items():
         if key not in ('scene', 'not', 'note') or not 0 <= rate <= 1:
             raise ValueError(f'train.empty_rate.{key} must be a share in [0, 1] (scene, not, note)')

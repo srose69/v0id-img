@@ -1,0 +1,26 @@
+# The look of the film Kodak Ektachrome 100 G (slide film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into kodak_ektachrome_100_g_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Kodak Ektachrome 100 G
+Kodak Ektachrome 100 G film look
+shot on Kodak Ektachrome 100 G
+make it look like Kodak Ektachrome 100 G, a slide film
+[ru]
+Kodak Ektachrome 100 G
+плёнка Kodak Ektachrome 100 G
+снято на Kodak Ektachrome 100 G
+сделай как на Kodak Ektachrome 100 G, слайд-плёнка
+[es]
+Kodak Ektachrome 100 G
+aspecto de película Kodak Ektachrome 100 G
+fotografiado con Kodak Ektachrome 100 G
+que parezca Kodak Ektachrome 100 G, película de diapositivas
+[de]
+Kodak Ektachrome 100 G
+Kodak Ektachrome 100 G-Filmlook
+aufgenommen auf Kodak Ektachrome 100 G
+lass es wie Kodak Ektachrome 100 G aussehen, ein Diafilm
+[fr]
+Kodak Ektachrome 100 G
+look pellicule Kodak Ektachrome 100 G
+photographié sur Kodak Ektachrome 100 G
+donne l'aspect de Kodak Ektachrome 100 G, une pellicule diapositive

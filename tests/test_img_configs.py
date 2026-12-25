@@ -33,9 +33,9 @@ def test_config_loads_round_trips_and_has_a_train_section(path):
     assert section['crop'][0] % 16 == 0 and section['optim'] in ('adamw', 'muon', 'adamwqat') and 0 <= section['warmup'] < section['steps']
 
 
-MILLIONS = {'v0id-img-test': 4, 'v0id-img-ref': 141, 'v0id-img-125m-a35m': 121, 'v0id-img-250m-a60m': 236, 'v0id-img-500m-a100m': 508, 'v0id-img-1b-a170m': 1047,
-            'v0id-img-2b5-a250m': 2558}                                                 # parameters with D = 1152 (docs/config.md)
-ACTIVE = {'v0id-img-125m-a35m': 32, 'v0id-img-250m-a60m': 57, 'v0id-img-500m-a100m': 101, 'v0id-img-1b-a170m': 160, 'v0id-img-2b5-a250m': 254}      # millions met by a token in an iteration
+MILLIONS = {'v0id-img-test': 4, 'v0id-img-ref': 143, 'v0id-img-140m-a32m': 139, 'v0id-img-270m-a57m': 265, 'v0id-img-550m-a100m': 549, 'v0id-img-1b1-a160m': 1115,
+            'v0id-img-2b7-a250m': 2747}                                                 # parameters with D = 1152 (docs/config.md)
+ACTIVE = {'v0id-img-140m-a32m': 32, 'v0id-img-270m-a57m': 57, 'v0id-img-550m-a100m': 101, 'v0id-img-1b1-a160m': 160, 'v0id-img-2b7-a250m': 254}      # millions met by a token in an iteration
 SMALL = 130                                                                    # the configs up to this many millions take a step here; the others are built on the meta device
 
 
@@ -61,6 +61,14 @@ def test_the_tiers_have_the_documented_active_parameters_and_fit_the_kernels(pat
         assert block.ffn.experts <= 256 and block.ffn.top_k <= 16 and block.ssm.state <= 16
 
 
+@pytest.mark.parametrize('path', [p for p in CONFIGS if name(p) != 'v0id-img-test'], ids=name)
+def test_every_block_of_a_shipped_config_runs_on_the_nvfp4_gemms(path):
+    import bench
+    cfg = load_config(path, vocab_size=16384)
+    assert bench.not_nvfp4(cfg) == []                                                               # the input of every GEMM is a multiple of 64
+    assert not cfg.vbank or cfg.vbank.row_dim in (8, 16, 32, 64, 128)                              # and the visual bank is read by the generated call of a block
+
+
 @pytest.mark.parametrize('path', [p for p in CONFIGS if MILLIONS.get(name(p), 1e9) <= SMALL], ids=name)
 def test_a_small_config_takes_a_training_step(path):
     cfg = load_config(path)
@@ -81,13 +89,13 @@ def test_a_small_config_takes_a_training_step(path):
 
 def test_the_big_configs_build_with_the_documented_sizes():
     ref = build_model(ROOT / 'configs/v0id-img-ref.yaml', radio_dim=1152)
-    assert round(ref.parameter_count() / 1e6) == 141 and len(ref.blocks) == 6
+    assert round(ref.parameter_count() / 1e6) == 143 and len(ref.blocks) == 6
     kinds = [type(b.moe.experts[0]).__name__ for b in ref.blocks]
     assert kinds == ['SwiGLUExpert', 'SwiGLUExpert', 'SwiMGLUExpert', 'SwiMGLUExpert', 'SwiGLUExpert', 'SwiGLUExpert']
     assert [b.attn is not None for b in ref.blocks] == [False, False, True, False, False, True]
     assert [b.dw_in.dilation[0] for b in ref.blocks] == [1, 2, 4, 1, 2, 4]
     assert ref.modulator.sets == 7 and ref.blocks[0].delta.shape == (7, 3, 768)             # 7 sets of (shift, scale, gate): 21 d
-    assert round(build_model(ROOT / 'configs/v0id-img-125m-a35m.yaml', radio_dim=1152).parameter_count() / 1e6) == 121
+    assert round(build_model(ROOT / 'configs/v0id-img-140m-a32m.yaml', radio_dim=1152).parameter_count() / 1e6) == 139
 
 
 def test_radio_dimension_comes_from_the_model_when_the_config_says_null():
@@ -145,6 +153,8 @@ BAD = [
     ('prompt.stats.continuous', -1, 'non-negative'),
     ('text_layers.kv_heads', 3, 'kv_heads must divide'),
     ('flow.sigma.dist', 'uniform', 'logit_normal'),
+    ('flow.noise', {'beta': -1.0}, 'flow.noise.beta'),
+    ('flow.noise', {'power': 1.0}, 'unknown keys'),
     ('arch', 'v0id', None),
 ]
 
@@ -216,9 +226,9 @@ def test_train_section_checks_its_keys():
     assert train_section(raw())['loss']['color']['crop_tokens'] == 16                   # missing keys take their defaults
 
 
-def test_train_section_names_the_models_the_cache_and_the_run(tmp_path):
+def test_train_section_names_the_models_the_dataset_and_the_run(tmp_path):
     from training import imgtrain
-    paths = {'vae': 'data/models/FLUX.2-klein-4B', 'radio': 'data/models/C-RADIOv4-SO400M', 'trust_remote_code': True, 'cache': 'runs/c/cache', 'tokenizer': 'runs/c/tok.json',
+    paths = {'vae': 'data/models/FLUX.2-klein-4B', 'radio': 'data/models/C-RADIOv4-SO400M', 'trust_remote_code': True, 'dataset': 'runs/c/dataset', 'tokenizer': 'runs/c/tok.json',
              'out': 'runs/c/run'}
     assert all(train_section(raw())[key] in (None, False) for key in paths)                  # nothing is named unless the YAML says so
     for key, value in (('vae', 3), ('radio', ''), ('out', ['a']), ('trust_remote_code', 'yes')):
@@ -231,14 +241,21 @@ def test_train_section_names_the_models_the_cache_and_the_run(tmp_path):
     config = tmp_path / 'named.yaml'
     config.write_text(yaml.safe_dump(data))
     args = imgtrain.parse_args(['--config', str(config)])
-    assert (str(args.vae), str(args.radio), args.trust_remote_code, str(args.cache), str(args.tokenizer), str(args.out)) == \
-        (paths['vae'], paths['radio'], True, paths['cache'], paths['tokenizer'], paths['out'])
-    args = imgtrain.parse_args(['--config', str(config), '--vae', 'other', '--cache', 'elsewhere', '--out', 'here', '--no-trust-remote-code'])           # a flag wins
-    assert (str(args.vae), str(args.cache), str(args.out), args.trust_remote_code, str(args.radio)) == ('other', 'elsewhere', 'here', False, paths['radio'])
-    args = imgtrain.parse_args(['--config', str(config), '--prepare', 'photos'])                                              # the cache of --prepare is the named one
-    assert str(args.cache) == paths['cache'] and args.out is None                                                              # `out` names the run folder of training only
+    assert (str(args.vae), str(args.radio), args.trust_remote_code, str(args.dataset), str(args.tokenizer), str(args.out)) == \
+        (paths['vae'], paths['radio'], True, paths['dataset'], paths['tokenizer'], paths['out'])
+    args = imgtrain.parse_args(['--config', str(config), '--vae', 'other', '--dataset', 'elsewhere', '--out', 'here', '--no-trust-remote-code'])         # a flag wins
+    assert (str(args.vae), str(args.dataset), str(args.out), args.trust_remote_code, str(args.radio)) == ('other', 'elsewhere', 'here', False, paths['radio'])
+    args = imgtrain.parse_args(['--config', str(config), '--evaluate', 'x.pt', '--out', 'report'])                             # --evaluate reads the dataset that is named
+    assert str(args.dataset) == paths['dataset'] and str(args.out) == 'report'
+    args = imgtrain.parse_args(['--config', str(config), '--build-tokenizer'])
+    assert str(args.tokenizer) == paths['tokenizer'] and args.out is None                                                      # `out` names the run folder of training only
     with pytest.raises(SystemExit):
         imgtrain.parse_args(['--config', str(config), '--evaluate', 'x.pt'])                                                   # --evaluate needs its own --out for the report
+    bare = tmp_path / 'bare.yaml'
+    bare.write_text(yaml.safe_dump(raw()))
+    with pytest.raises(SystemExit) as refusal:
+        imgtrain.parse_args(['--config', str(bare), '--tokenizer', 'tok.json'])                                                # training needs a dataset, and says how to make one
+    assert refusal.value.code == 2
 
 
 def test_a_path_to_a_model_that_is_not_there_says_how_to_get_it_and_a_hub_id_is_left_alone(tmp_path):

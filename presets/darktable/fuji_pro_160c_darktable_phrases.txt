@@ -1,0 +1,26 @@
+# The look of the film Fuji Pro 160C (colour negative film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into fuji_pro_160c_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Fuji Pro 160C
+Fuji Pro 160C film look
+shot on Fuji Pro 160C
+make it look like Fuji Pro 160C, a colour negative film
+[ru]
+Fuji Pro 160C
+плёнка Fuji Pro 160C
+снято на Fuji Pro 160C
+сделай как на Fuji Pro 160C, цветная негативная плёнка
+[es]
+Fuji Pro 160C
+aspecto de película Fuji Pro 160C
+fotografiado con Fuji Pro 160C
+que parezca Fuji Pro 160C, película negativa en color
+[de]
+Fuji Pro 160C
+Fuji Pro 160C-Filmlook
+aufgenommen auf Fuji Pro 160C
+lass es wie Fuji Pro 160C aussehen, ein Farbnegativfilm
+[fr]
+Fuji Pro 160C
+look pellicule Fuji Pro 160C
+photographié sur Fuji Pro 160C
+donne l'aspect de Fuji Pro 160C, une pellicule négative couleur

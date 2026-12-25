@@ -1,0 +1,2 @@
+darktable-cli {src} presets/darktable/soft_glow_darktable.xmp {dst} --core --configdir {tmp}/dt --library :memory:
+timeout: 180

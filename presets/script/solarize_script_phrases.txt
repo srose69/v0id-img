@@ -1,0 +1,26 @@
+# A look made by a script of your own (the backend `script` runs any command line); the command is in solarize_script_command.txt. One phrase a line; the lines before the first [xx] are English.
+# The first phrase of each language is its short name (the texts that blend two presets use it).
+solarize
+solarised darkroom effect
+invert only the bright tones for a surreal look
+a Sabattier effect with reversed highlights
+[ru]
+соляризация
+эффект солярировки как в тёмной комнате
+инвертируй только светлые тона для сюрреалистичного вида
+эффект Сабатье с обращёнными светами
+[es]
+solarización
+efecto de solarización de cuarto oscuro
+invierte solo los tonos claros para un aspecto surrealista
+un efecto Sabattier con las luces invertidas
+[de]
+Solarisation
+Solarisations-Effekt wie in der Dunkelkammer
+nur die hellen Töne invertieren, für einen surrealen Look
+ein Sabattier-Effekt mit umgekehrten Lichtern
+[fr]
+solarisation
+effet de solarisation de chambre noire
+inverse seulement les tons clairs pour un rendu surréaliste
+un effet Sabattier aux hautes lumières inversées

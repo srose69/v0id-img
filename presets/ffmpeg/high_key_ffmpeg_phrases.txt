@@ -1,0 +1,26 @@
+# The same look as high_key_lab, made by ffmpeg. Put this folder next to presets/ to build a dataset that has both.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+high key brightness
+very bright, almost glowing
+brighten it a lot with soft, bright shadows
+overexposed airy style
+[ru]
+очень светлый кадр
+ярко, почти светится
+сильно осветли, тени мягкие и светлые
+светлый засвеченный воздушный стиль
+[es]
+mucha luminosidad
+muy brillante, casi resplandeciente
+aclara mucho con sombras suaves y luminosas
+estilo aireado y sobreexpuesto
+[de]
+sehr hell, High-Key
+sehr hell, fast leuchtend
+stark aufhellen, mit weichen, hellen Schatten
+überbelichteter, luftiger Stil
+[fr]
+très lumineux
+très clair, presque rayonnant
+éclaircis beaucoup, avec des ombres douces et claires
+style aérien et surexposé

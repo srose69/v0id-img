@@ -1,7 +1,7 @@
 """Time the trunk of a model: one pass of inference in each mode the weights allow, or a step of training (forward and backward), on the current CUDA device.
 
     python bench.py configs/v0id-img-ref.yaml --tokens 576 3600                 random weights: PyTorch, the kernels with cuBLAS, the kernels (auto)
-    python bench.py configs/v0id-img-2b5-a250m.yaml --weights nvfp4 --tokens 9216       the experts as random NVFP4 on the card: W4A16 and W4A8 (nvfp4effma)
+    python bench.py configs/v0id-img-2b7-a250m.yaml --weights nvfp4 --tokens 9216       the experts as random NVFP4 on the card: W4A16 and W4A8 (nvfp4effma)
     python bench.py runs/img/best.srs --tokens 576                              a trained model; its modes follow from how its weights are kept
     python bench.py configs/v0id-img-ref.yaml --train --tokens 576              a step of training: the kernels of primitives/cuda/train against PyTorch
 
@@ -13,9 +13,11 @@ weights random, a trained one differs only in the routing, which changes how man
 import argparse
 import json
 import math
+import os
 import time
 from contextlib import contextmanager
 
+os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')       # as the editing session does (training/imgsession.py)
 import torch
 
 from model import build_model, fast, fp4, load_config
@@ -164,12 +166,29 @@ def report(title, times, peaks):
     return rows
 
 
+def not_nvfp4(cfg):
+    """The sizes of a config that keep a block off the NVFP4 GEMMs (the input of a GEMM is a multiple of 64): [(key, size)]."""
+    sizes = [('dim', cfg.dim)] + [('ffn.hidden', b.ffn.hidden) for b in cfg.blocks] + [('shared.hidden', b.shared.hidden) for b in cfg.blocks if b.shared is not None]
+    sizes += [('bank.read_dim', cfg.bank.read_dim)] if cfg.bank is not None and any(b.memory for b in cfg.blocks) else []
+    sizes += [('vbank.read_dim', cfg.vbank.read_dim)] if cfg.vbank is not None and any(b.vmemory for b in cfg.blocks) else []
+    return sorted({(key, size) for key, size in sizes if size % 64})
+
+
 def bench_inference(model, cfg, tokens, args, device, dtype):
     ids, stat, inputs = make_inputs(model, cfg, tokens, device, dtype)
-    resident = any(fb.fp4 is not None for fb in model._fast.blocks.values())
-    names = ['NVFP4 W4A16', 'NVFP4 W4A8'] if resident else ['pytorch', 'kernels, cuBLAS', 'kernels']
-    if not resident and args.no_pytorch:
-        names.remove('pytorch')
+    blocks = list(model._fast.blocks.values())
+    resident = sum(fb.fp4 is not None for fb in blocks)
+    if resident:
+        names = ['NVFP4 W4A16', 'NVFP4 W4A8']
+        if resident < len(blocks):
+            print(f'  {resident} of {len(blocks)} blocks keep their experts as NVFP4; the others are decoded to dense weights (sizes {not_nvfp4(cfg)} are not multiples of 64)')
+    elif args.weights == 'nvfp4':                                                  # the experts have no dense form here: only the kernels on the decoded weights can run
+        names = ['kernels']
+        print(f'  no block of this config runs on the NVFP4 GEMMs (sizes {not_nvfp4(cfg)} are not multiples of 64): the experts are decoded to dense weights, one mode')
+    else:
+        names = ['pytorch', 'kernels, cuBLAS', 'kernels']
+        if args.no_pytorch:
+            names.remove('pytorch')
     with torch.no_grad():
         prefix = model.encode_prompt(ids, stat, cache_kv=True)
         vprep = model.visual_prep(inputs['source'], inputs['grid'], inputs['vgrams']) if cfg.vbank is not None else None

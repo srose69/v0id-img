@@ -1,0 +1,26 @@
+# The look of the film Fuji Neopan 1600 (black and white film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into fuji_neopan_1600_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Fuji Neopan 1600
+Fuji Neopan 1600 film look
+shot on Fuji Neopan 1600
+make it look like Fuji Neopan 1600, a black and white film
+[ru]
+Fuji Neopan 1600
+плёнка Fuji Neopan 1600
+снято на Fuji Neopan 1600
+сделай как на Fuji Neopan 1600, чёрно-белая плёнка
+[es]
+Fuji Neopan 1600
+aspecto de película Fuji Neopan 1600
+fotografiado con Fuji Neopan 1600
+que parezca Fuji Neopan 1600, película en blanco y negro
+[de]
+Fuji Neopan 1600
+Fuji Neopan 1600-Filmlook
+aufgenommen auf Fuji Neopan 1600
+lass es wie Fuji Neopan 1600 aussehen, ein Schwarzweißfilm
+[fr]
+Fuji Neopan 1600
+look pellicule Fuji Neopan 1600
+photographié sur Fuji Neopan 1600
+donne l'aspect de Fuji Neopan 1600, une pellicule noir et blanc

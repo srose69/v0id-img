@@ -1,0 +1,26 @@
+# The look of the film Kodak Gold 200 (colour negative film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into kodak_gold_200_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Kodak Gold 200
+Kodak Gold 200 film look
+shot on Kodak Gold 200
+make it look like Kodak Gold 200, a colour negative film
+[ru]
+Kodak Gold 200
+плёнка Kodak Gold 200
+снято на Kodak Gold 200
+сделай как на Kodak Gold 200, цветная негативная плёнка
+[es]
+Kodak Gold 200
+aspecto de película Kodak Gold 200
+fotografiado con Kodak Gold 200
+que parezca Kodak Gold 200, película negativa en color
+[de]
+Kodak Gold 200
+Kodak Gold 200-Filmlook
+aufgenommen auf Kodak Gold 200
+lass es wie Kodak Gold 200 aussehen, ein Farbnegativfilm
+[fr]
+Kodak Gold 200
+look pellicule Kodak Gold 200
+photographié sur Kodak Gold 200
+donne l'aspect de Kodak Gold 200, une pellicule négative couleur

@@ -1,9 +1,9 @@
 """The model of v0id-img: the config, the blocks of the trunk and their kernels. ``build_model`` takes a config path, YAML text, dict or ImgConfig.
 Torch is imported lazily so the config alone works without it."""
 from . import config as _config
-from .config import ImgConfig, config_from_dict, config_to_dict, load_config, train_section
+from .config import ImgConfig, config_from_dict, config_to_dict, load_config, stored_config, train_section
 
-__all__ = ['ImgConfig', 'build_model', 'config_from_dict', 'config_to_dict', 'load_config', 'train_section', 'V0IDImg']
+__all__ = ['ImgConfig', 'build_model', 'config_from_dict', 'config_to_dict', 'load_config', 'stored_config', 'train_section', 'V0IDImg']
 
 
 def build_model(source, radio_dim=None, **overrides):

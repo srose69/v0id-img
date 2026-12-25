@@ -1,0 +1,26 @@
+# The look of the film Kodak Elite Chrome 400 (slide film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into kodak_elite_chrome_400_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Kodak Elite Chrome 400
+Kodak Elite Chrome 400 film look
+shot on Kodak Elite Chrome 400
+make it look like Kodak Elite Chrome 400, a slide film
+[ru]
+Kodak Elite Chrome 400
+плёнка Kodak Elite Chrome 400
+снято на Kodak Elite Chrome 400
+сделай как на Kodak Elite Chrome 400, слайд-плёнка
+[es]
+Kodak Elite Chrome 400
+aspecto de película Kodak Elite Chrome 400
+fotografiado con Kodak Elite Chrome 400
+que parezca Kodak Elite Chrome 400, película de diapositivas
+[de]
+Kodak Elite Chrome 400
+Kodak Elite Chrome 400-Filmlook
+aufgenommen auf Kodak Elite Chrome 400
+lass es wie Kodak Elite Chrome 400 aussehen, ein Diafilm
+[fr]
+Kodak Elite Chrome 400
+look pellicule Kodak Elite Chrome 400
+photographié sur Kodak Elite Chrome 400
+donne l'aspect de Kodak Elite Chrome 400, une pellicule diapositive

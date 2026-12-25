@@ -1,0 +1,26 @@
+# What a person would say for this look, a phrase a line. The lines before the first [xx] are English; [ru], [es], [de], [fr] start the phrases of another language (any two letters will do).
+# The first phrase of each language is its short name (the texts that blend two presets use it). Say what the look is, not what the numbers are.
+moody dark tones
+dark and moody look
+darker exposure, deeper contrast and shadowy edges
+a brooding, slightly desaturated mood
+[ru]
+мрачные тёмные тона
+тёмный меланхоличный вид
+темнее, глубже контраст и тёмные края кадра
+угрюмое настроение с приглушёнными цветами
+[es]
+tonos oscuros y melancólicos
+aspecto oscuro y sombrío
+exposición más baja, contraste profundo y bordes en sombra
+ambiente taciturno con colores algo apagados
+[de]
+düstere dunkle Töne
+dunkler, schwermütiger Look
+dunklere Belichtung, tiefer Kontrast und schattige Ränder
+brütende Stimmung mit leicht gedämpften Farben
+[fr]
+tons sombres et mélancoliques
+look sombre et ténébreux
+exposition plus basse, contraste profond et bords dans l'ombre
+ambiance pesante aux couleurs un peu atténuées

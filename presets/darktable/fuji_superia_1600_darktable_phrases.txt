@@ -1,0 +1,26 @@
+# The look of the film Fuji Superia 1600 (colour negative film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into fuji_superia_1600_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Fuji Superia 1600
+Fuji Superia 1600 film look
+shot on Fuji Superia 1600
+make it look like Fuji Superia 1600, a colour negative film
+[ru]
+Fuji Superia 1600
+плёнка Fuji Superia 1600
+снято на Fuji Superia 1600
+сделай как на Fuji Superia 1600, цветная негативная плёнка
+[es]
+Fuji Superia 1600
+aspecto de película Fuji Superia 1600
+fotografiado con Fuji Superia 1600
+que parezca Fuji Superia 1600, película negativa en color
+[de]
+Fuji Superia 1600
+Fuji Superia 1600-Filmlook
+aufgenommen auf Fuji Superia 1600
+lass es wie Fuji Superia 1600 aussehen, ein Farbnegativfilm
+[fr]
+Fuji Superia 1600
+look pellicule Fuji Superia 1600
+photographié sur Fuji Superia 1600
+donne l'aspect de Fuji Superia 1600, une pellicule négative couleur

@@ -1,0 +1,26 @@
+# The look of the film Fuji Provia 400X (slide film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into fuji_provia_400x_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Fuji Provia 400X
+Fuji Provia 400X film look
+shot on Fuji Provia 400X
+make it look like Fuji Provia 400X, a slide film
+[ru]
+Fuji Provia 400X
+плёнка Fuji Provia 400X
+снято на Fuji Provia 400X
+сделай как на Fuji Provia 400X, слайд-плёнка
+[es]
+Fuji Provia 400X
+aspecto de película Fuji Provia 400X
+fotografiado con Fuji Provia 400X
+que parezca Fuji Provia 400X, película de diapositivas
+[de]
+Fuji Provia 400X
+Fuji Provia 400X-Filmlook
+aufgenommen auf Fuji Provia 400X
+lass es wie Fuji Provia 400X aussehen, ein Diafilm
+[fr]
+Fuji Provia 400X
+look pellicule Fuji Provia 400X
+photographié sur Fuji Provia 400X
+donne l'aspect de Fuji Provia 400X, une pellicule diapositive

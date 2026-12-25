@@ -1,0 +1,26 @@
+# The look of the film Kodak Ektar 100 (colour negative film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into kodak_ektar_100_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+Kodak Ektar 100
+Kodak Ektar 100 film look
+shot on Kodak Ektar 100
+make it look like Kodak Ektar 100, a colour negative film
+[ru]
+Kodak Ektar 100
+плёнка Kodak Ektar 100
+снято на Kodak Ektar 100
+сделай как на Kodak Ektar 100, цветная негативная плёнка
+[es]
+Kodak Ektar 100
+aspecto de película Kodak Ektar 100
+fotografiado con Kodak Ektar 100
+que parezca Kodak Ektar 100, película negativa en color
+[de]
+Kodak Ektar 100
+Kodak Ektar 100-Filmlook
+aufgenommen auf Kodak Ektar 100
+lass es wie Kodak Ektar 100 aussehen, ein Farbnegativfilm
+[fr]
+Kodak Ektar 100
+look pellicule Kodak Ektar 100
+photographié sur Kodak Ektar 100
+donne l'aspect de Kodak Ektar 100, une pellicule négative couleur

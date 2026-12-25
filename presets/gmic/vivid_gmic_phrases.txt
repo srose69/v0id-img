@@ -1,0 +1,31 @@
+# The same look as vivid_lab, made by gmic. Put this folder next to presets/ to build a dataset that has both.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+vivid colours
+make it pop: richer colours and more contrast
+punchy and saturated
+bold, vibrant colours
+boost the colours and the contrast
+[ru]
+яркие цвета
+яркие сочные цвета
+добавь сочности и контраста
+насыщенные, живые цвета
+усиль цвета и контраст
+[es]
+colores vivos
+hazlo resaltar: colores más ricos y más contraste
+intenso y saturado
+colores vibrantes y llamativos
+aumenta los colores y el contraste
+[de]
+lebendige Farben
+lass es knallen: satte Farben und mehr Kontrast
+kräftig und gesättigt
+leuchtende, intensive Farben
+Farben und Kontrast verstärken
+[fr]
+couleurs vives
+fais ressortir : couleurs plus riches et plus de contraste
+percutant et saturé
+couleurs éclatantes et intenses
+renforce les couleurs et le contraste

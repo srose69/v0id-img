@@ -1,0 +1,26 @@
+# The look of the film AGFA APX 25 (black and white film), a style of t3mujinpack by Joao Almeida (MIT license, see LICENSE-t3mujinpack.txt), made into agfa_apx_25_darktable.xmp. Put this folder next to presets/ to teach it.
+# One phrase a line; the lines before the first [xx] are English, [ru], [es], [de], [fr] start another language; the first of each language is its short name.
+AGFA APX 25
+AGFA APX 25 film look
+shot on AGFA APX 25
+make it look like AGFA APX 25, a black and white film
+[ru]
+AGFA APX 25
+плёнка AGFA APX 25
+снято на AGFA APX 25
+сделай как на AGFA APX 25, чёрно-белая плёнка
+[es]
+AGFA APX 25
+aspecto de película AGFA APX 25
+fotografiado con AGFA APX 25
+que parezca AGFA APX 25, película en blanco y negro
+[de]
+AGFA APX 25
+AGFA APX 25-Filmlook
+aufgenommen auf AGFA APX 25
+lass es wie AGFA APX 25 aussehen, ein Schwarzweißfilm
+[fr]
+AGFA APX 25
+look pellicule AGFA APX 25
+photographié sur AGFA APX 25
+donne l'aspect de AGFA APX 25, une pellicule noir et blanc

@@ -1,0 +1,1 @@
+ffmpeg -y -v error -i {src} -vf "hue=s=0,eq=contrast=1.5:brightness=-0.05,vignette=PI/4,noise=alls=12:allf=t:all_seed=7" {dst}
