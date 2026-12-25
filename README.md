@@ -17,7 +17,7 @@ blended with other presets, weakened, with a negation ("do not change the colors
 
 - **A command is a sentence.** Four fields (scene, command, what not to do, details such as the strength) and statistics of the source go through a small causal transformer once per picture. Its vector
   enters the trunk three ways, so the command reaches the picture whatever attention picks from the prefix. English and Russian have the whole grammar of the teacher; every look also has phrases in Spanish, German and French.
-- **Many looks, many programs.** Dozens of looks ship in `presets/`, made exactly on Lab or by ImageMagick, ffmpeg, G'MIC or a script; each is said in five languages and you add your own with two small text files.
+- **Many looks, many programs.** Dozens of looks ship in `presets/`, made exactly on Lab or by ImageMagick, ffmpeg, G'MIC, darktable (film emulations among them) or a script; each is said in five languages and you add your own with two small text files.
 - **The state is the picture.** The grid of 16 × 16-pixel latent tokens of FLUX.2; the source enters by position, as its latent plus its C-RADIO features. Flow matching with the sampler and the schedule of FLUX.2.
 - **A looped trunk.** Blocks of attention (in some), depthwise convolutions, a shared expert and an inner loop of routed experts with an SSM state; an outer loop runs all blocks again with a head and a loss after every pass.
   *Effort* (`low` to `xhigh`) is the number of loops per step.
@@ -180,7 +180,7 @@ on every run. An `.srs` file holds the config, the weights (fp32, fp16 or NVFP4)
 - Everything in one YAML: the blocks, the loops, the prompt, the bank and a `train:` section; a flag overrides it.
 - A start from the experts of a SwiGLU mixture of experts (DSMoE): the width, the neurons and the output matrix are refitted on the tokens each expert got.
 - Run directory with `best.pt`, `last.pt`, `train.log`, `history.jsonl`, `metrics.json`. `--init` starts from the weights of a checkpoint with a fresh optimizer and schedule; it is a fine-tune, not a resume
-  ([docs/guide.md](docs/guide.md#init-is-not-a-resume)).
+  ([docs/guide.md](docs/guide.md#--init-is-not-a-resume)).
 
 **Model file**
 

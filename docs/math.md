@@ -64,7 +64,7 @@ c = RMSNorm( mean of T over the text from the first field marker to <|im_end|> )
 **The text part is a small transformer and starts as one, on one scale.** A word is a unit-rms vector (`Emb ~ N(0, 1)`; the rows of the bins of the statistics are at 0.7), `W_up ~ N(0, 1/128)` keeps it at unit
 rms, the weights of a layer are `N(0, 0.02²)` and those that write into the stream (the output of the attention and of the mlp) are `N(0, (0.02 / √(2 L_text))²)`, as in GPT and LLaMA, so that a layer adds a few per cent of the
 stream and the identity of a token is not drowned by the first layer. `W_S` is `N(0, 1/‖s‖²)` with ‖s‖ = 13.2 the norm of the vector of the statistics of a photograph, so that `S` is at unit rms like `T`. The mlp of a layer is
-about `8/3 d` wide and the ladder has 4 to 6 layers: the vocabulary is the part of the model with the most distinct inputs, and the commands come in two languages.
+about `8/3 d` wide and the ladder has 4 to 6 layers: the vocabulary is the part of the model with the most distinct inputs, and the commands come in several languages.
 
 The attention of a text layer is causal grouped-query attention with a 1-D RoPE, so the command tokens read earlier fields (`q` reads `p`, `m` reads `p` and `q`, ...), the block of statistics
 reads the whole command (it mixes "what is there" with "what is asked"), and the text part does not depend on the picture at all. `S` is projected directly and has no attention among `P`.

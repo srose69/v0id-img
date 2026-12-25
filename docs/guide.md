@@ -140,7 +140,7 @@ The command line of a preset for the usual tools:
 | darktable, an `.xmp` style (`apt install darktable`) | `darktable-cli {src} /path/look.xmp {dst} --core --configdir {tmp}/dt --library :memory:` |
 | a script of yours, in any language | `python /path/look.py {src} {dst}` |
 
-All four are run by the tests (tests/test_img_presets.py). darktable applies nothing to a picture that is not a raw file unless an `.xmp` says so, so give it one: without it the result is the source.
+The tests run every one of them that is installed (tests/test_img_presets.py). darktable applies nothing to a picture that is not a raw file unless an `.xmp` says so, so give it one: without it the result is the source.
 `{tmp}` is an empty folder of its own for the call (darktable wants one for its settings, and two calls at once must not share it). A tool that takes seconds to start (darktable does) is
 not a problem in the steady state: a record is made per batch, and a batch takes longer; it only makes the first fill of the pool slower, which is a hundred records. Adobe Photoshop `.jsx` scripts run
 only inside Photoshop (Windows, macOS): the command can be a wrapper that calls it on a machine that has it (`ssh host photoshop-wrapper {src} {dst}`), as long as it writes the picture to `{dst}`.
