@@ -136,6 +136,10 @@ colour loss compares against it), and the statistics, and shares the C-RADIO fea
 order) reuse: a pool of `K = 100` records over about 22 sources is 100 MiB. A record is built from one pass of C-RADIO and the VAE per source and one pass of the VAE per record, and `ρ = 1` makes four times fewer
 records per sample drawn than `ρ = 4`.
 
+**The cache of the first pool.** A record is a function of its position `p` alone (the record at `p`, the crop `rng(σ, 3, p)`, the jitter `rng(σ, 4, p)`), so what it holds can be kept: the records at the positions below `K` plus the
+lookahead are written as `<p>.npz` (the arrays of the entry; the record itself is read from the dataset) into a folder named by the hash of the file of the dataset, `σ`, the crop, the two draws, the VAE and C-RADIO of the run, the type
+C-RADIO computes in and the version of how an entry is made. A run with that key reads them instead of building them; a file that is missing or not whole is built and written again (written as a temporary file and renamed).
+
 **Determinism.** The order, `W_s`, the draw and the phrasing are the arithmetic above; the picture of a record is the exact teacher on the 8-bit crop of the photo (numpy, no random state but the
 seed of the grain that the program carries), encoded by the frozen VAE and C-RADIO. The batches are therefore the same at every run on the same photos up to the nondeterminism of the card's
 convolutions (the latents differ in the last bits); the hash of a photo is checked when it is read, so a changed file stops the run instead of changing the data.

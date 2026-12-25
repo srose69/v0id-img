@@ -39,11 +39,21 @@ def cell(label, number, direction=-1, shown=None):
     return (label, number, direction, f'{number:.4f}' if shown is None else shown)
 
 
-def loss_rows(terms, total=None):
-    """The terms of a loss -> [('loss', cells), ('anchors', cells)]; a cell is (name, number, direction, shown) or None for a column that is empty. Every term is a loss, lower is better."""
+def anchors_total(terms, loss):
+    """What the anchors add to the total loss, by the coefficients of the run (``loss``: the ``train.loss`` section): the weight of the anchors on the flow loss, the colour at the anchors and the
+    position and the level, or None when the run has no anchors or the coefficients are not known."""
+    anchor = (loss or {}).get('anchor')
+    if not anchor or not any(k.startswith('anchor') for k in terms):
+        return None
+    return loss['fm'] * terms.get('anchor', 0.0) + anchor['color'] * terms.get('anchor_color', 0.0) + anchor['position'] * (terms.get('anchor_pos', 0.0) + terms.get('anchor_level', 0.0))
+
+
+def loss_rows(terms, total=None, anchors=None):
+    """The terms of a loss -> [('loss', cells), ('anchors', cells)]; a cell is (name, number, direction, shown) or None for a column that is empty. Every term is a loss, lower is better.
+    ``total``: the whole loss, ``anchors``: the part of it that the anchors are (the first column of their row)."""
     loss = [cell('total', total) if total is not None else None] + [cell(k, terms[k]) if k in terms else None for k in TERMS]
     loss += [cell(k, terms[k]) for k in sorted(terms) if k not in TERMS and not k.startswith('anchor')]
-    anchors = [None] + [cell(NAMES[k], terms[k]) if k in terms else None for k in ANCHORS]
+    anchors = [cell('total', anchors) if anchors is not None else None] + [cell(NAMES[k], terms[k]) if k in terms else None for k in ANCHORS]
     anchors += [cell(k.removeprefix('anchor_'), terms[k]) for k in sorted(terms) if k.startswith('anchor') and k not in ANCHORS]
     rows = [('loss', loss), ('anchors', anchors)]
     return [(name, cells) for name, cells in rows if any(cells)]
@@ -82,12 +92,12 @@ def best_of(v):
     return v['best_nll'] if 'best_nll' in v else v['best_loss']
 
 
-def metric_rows(m):
+def metric_rows(m, loss=None):
     """The numbers of a validation or a test: an image model's terms of the loss and of the anchors, or a text model's loss, perplexity and top-1."""
     if 'nll' in m:
         return [('loss', [cell('loss', m['nll']), cell('ppl', m['perplexity'], -1, f"{m['perplexity']:,.1f}"), cell('top1', m['top1'], 1, f"{m['top1']:.1%}"),
                           cell('tokens', m['tokens'], 0, f"{m['tokens']:,}")])]
-    return loss_rows(m)
+    return loss_rows(m, anchors=anchors_total(m, loss))
 
 
 def metrics_text(m):
@@ -100,6 +110,7 @@ class RunLogger:
         self.started, self.steps, self.patience, self.epochs = time.monotonic(), 0, 0, None
         self.color = sys.stdout.isatty() and not os.environ.get('NO_COLOR')
         self.previous = {}                             # the last number of every column, what the colour of the next one is judged by
+        self.loss = None                               # the coefficients of the losses of the run (the ``train.loss`` section), from the start event
 
     def __call__(self, event, **v):
         blank = '' if event == 'start' else '\n'                  # a blank line between two blocks, and between the header and the first
@@ -115,7 +126,7 @@ class RunLogger:
     def rows(self, event, v):
         """The rows of a train or validation event."""
         if event == 'validation':
-            return metric_rows(v['validation'])
+            return metric_rows(v['validation'], self.loss)
         if event != 'train':
             return []
         schedule = [cell('lr', v['lr'], 0, f"{v['lr']:.2e}"), cell('grad', v['grad_norm'], 0, f"{v['grad_norm']:.3f}")]
@@ -125,7 +136,7 @@ class RunLogger:
             rows = [('loss', [cell('loss', v['nll'])])]
             speed = [cell('tgt/s', v['tokens_per_second'], 1, f"{v['tokens_per_second']:,.0f}")]
         else:
-            rows = loss_rows(v['terms'], v['loss'])
+            rows = loss_rows(v['terms'], v['loss'], anchors_total(v['terms'], self.loss))
             speed = [cell('img/s', v['samples_per_second'], 1, f"{v['samples_per_second']:.2f}")]
         if v.get('peak_gpu_mib') is not None:
             speed.append(cell('mem', v['peak_gpu_mib'], -1, f"{v['peak_gpu_mib'] / 1024:.2f} GiB"))
@@ -138,6 +149,7 @@ class RunLogger:
         if event == 'start':
             self.started, self.steps, self.patience = time.monotonic(), v['steps'], v['patience']
             self.epochs = (v.get('budget') or {}).get('planned_epochs')
+            self.loss = v.get('loss')
             title = (f"{v['stage'].upper()}   {v['model']}   {v['parameters'] / 1e6:.2f}M parameters   {v['device']}   "
                      f"{v['optimizer']}{' (NVFP4 QAT)' if v['qat'] else ''}")
             lines = [f"━━━ {paint(title, color, 'bold')} ━━━",
@@ -148,6 +160,12 @@ class RunLogger:
                 b = v['budget']
                 lines.append(f"  {label('budget')}  {b['train_target_tokens']:,} target tokens per pass over the data ({b['per_parameter']:.2f} per parameter)")
                 lines.append(f"  {label('')}  {v['steps']:,} steps see {b['planned_target_tokens']:,} = TPP {b['tpp']:.2f} over {b['planned_epochs']:.2f} epochs")
+            if self.loss:
+                l, c, a = self.loss, self.loss['color'], self.loss['anchor']
+                lines.append(f"  {label('loss')}  fm {l['fm']:g}   colour lab {c['lab']:g} de {c['de']:g} stats {c['stats']:g}   stat head {l['stat_head']:g}   align {l['align']:g}")
+                lines.append(f"  {label('')}  total = fm + colour + stat + align, each by its coefficient, + the anchors")
+                lines.append(f"  {label('anchors')}  " + (f"weight {a['weight']:g}   color {a['color']:g}   position {a['position']:g}   ({a['per_token']:g} per token, radius {a['radius']} px, coverage {a['coverage']:g}, "
+                                                          f"tolerance {a['tolerance']:g} px)" if a['weight'] or a['color'] or a['position'] else 'off'))
             lines.append(f"  {label('output')}  {v['output']}")
             if v.get('init'):
                 lines.append(f"  {label('init')}  {v['init']} (fresh optimizer)")

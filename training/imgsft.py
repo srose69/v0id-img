@@ -17,8 +17,11 @@ saturation, warmth, tint) before the program of the record is applied, so the te
 many tonalities. ``train.prompt_noise``: with that probability the command is typed differently (case, a full stop or an exclamation mark, a polite or filler opening). Neither
 touches the validation records.
 """
+import hashlib
 import json
+import os
 import threading
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -31,14 +34,18 @@ from . import imgteacher as T
 from .imgdataset import sha256_file, split_of_hash
 from .imgloss import soft_stats
 
+ENTRY_VERSION = 1                                              # what an entry of the pool is made of: a change of how it is made changes the key of the cache of the pool
+ENTRY_ARRAYS = {'z_x', 'z_y', 'stat_ids', 'stat_vec', 'y_stats', 'y_img'}
+
 
 # ------------------------------------------------------------------------------------------------------------------ one sample
 class Builder:
     """Makes the pictures and the tensors of a record, in memory and on demand: the latents of the source and of the target, the features of C-RADIO, the statistics, the ids of the prompt,
     the candidate slots of the banks and the hashes of the n-grams of the command."""
-    def __init__(self, cfg, tokenizer, hasher, vhasher, codec, radio, crop, device, empty_scene=0.0, prompt_noise=0.0, turn=None):
+    def __init__(self, cfg, tokenizer, hasher, vhasher, codec, radio, crop, device, empty_scene=0.0, prompt_noise=0.0, turn=None, fingerprint=None):
         """turn: what the card is shared with (training.imgswap.Turn): the parts of a record that run on the card (the encoders) take it, one holder at a time; None: they take a lock of their own, so that
         the threads that make the records overlap their work on the CPU (the teacher, the programs of the presets) and not on the card."""
+        self.fingerprint = fingerprint or {}                                              # what the pictures of the pool depend on besides the data (the VAE, C-RADIO and the type it computes in): the key of the cache of the pool
         self._card = threading.Lock()
         self.turn = turn if turn is not None else (lambda: self._card)
         self.cfg, self.tokenizer, self.hasher, self.vhasher = cfg, tokenizer, hasher, vhasher
@@ -131,11 +138,20 @@ class ItemList(torch.utils.data.Dataset):
 class SftStream:
     """The training batches of a dataset, made from a sliding pool in memory (see the module). ``train`` records are those of the training sources (the combinations held out
     for the composition test are left out); ``validation(n)`` the fixed set of the validation sources. Reading the dataset makes its presets those of the teacher."""
-    def __init__(self, dataset, builder, pool=100, rotate=4, batch_size=2, seed=0, lookahead=16, log=print, random_crop=True, source_jitter=0.0, workers=1):
+    def __init__(self, dataset, builder, pool=100, rotate=4, batch_size=2, seed=0, lookahead=16, log=print, random_crop=True, source_jitter=0.0, workers=1, cache=None):
         """workers: the threads that make the records of the pool. A record is a function of its position alone, so the batches are the same for any number of them; what overlaps is the
-        work off the card (the teacher, the programs of the presets), the encoders take the card one at a time."""
+        work off the card (the teacher, the programs of the presets), the encoders take the card one at a time.
+        cache: a folder for the cache of the first pool (None: none). The records at the first ``pool + lookahead`` positions are written there as they are made, in a subfolder named by
+        what they are a function of (the file of the dataset, the seed, the crop, the draws of the crop and of the jitter, the VAE and C-RADIO), and a run with the same key reads them
+        instead of making them; the pool is the same, only it is there at once."""
         self.random_crop, self.source_jitter, self.workers = random_crop, source_jitter, workers
         self.header, records, self.root = DS.read(dataset)
+        self.cache = self.key = None
+        self.from_cache = 0
+        if cache is not None:
+            self.key = hashlib.sha256(json.dumps({'version': ENTRY_VERSION, 'teacher': T.VERSION, 'dataset': sha256_file(DS.locate(dataset)), 'seed': seed, 'crop': list(builder.crop),
+                                                  'random_crop': random_crop, 'source_jitter': source_jitter, **builder.fingerprint}, sort_keys=True).encode()).hexdigest()[:20]
+            self.cache = Path(cache) / self.key
         self.files = DS.photos_of(self.root)
         self.builder, self.pool, self.rotate, self.batch_size, self.seed, self.lookahead, self.log = builder, pool, rotate, batch_size, seed, lookahead, log
         self.train = [r for r in records if r['split'] == 'train' and not T.is_held_out(T.Program.from_dict(r['program']))]
@@ -201,10 +217,40 @@ class SftStream:
         rng = np.random.default_rng([self.seed, 4, position])
         return T.random_jitter(rng) if rng.random() < self.source_jitter else None
 
+    def cached(self, position):
+        return self.cache is not None and position < self.pool + self.lookahead
+
+    def load(self, position):
+        """The entry of a position from the cache, or None when it is not there or is not whole (it is made again then)."""
+        path = self.cache / f'{position}.npz'
+        try:
+            with np.load(path, allow_pickle=False) as stored:
+                arrays = {name: stored[name] for name in stored.files}
+        except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
+            return None
+        if not ENTRY_ARRAYS <= arrays.keys() <= ENTRY_ARRAYS | {'f_x'} or ('f_x' in arrays) != (self.builder.radio is not None):
+            return None
+        return {'arrays': arrays, 'record': self.record_at(position)}
+
+    def save(self, position, entry):
+        self.cache.mkdir(parents=True, exist_ok=True)
+        path = self.cache / f'{position}.npz'
+        temporary = path.with_name(f'{position}.{os.getpid()}.{threading.get_ident()}.tmp.npz')
+        np.savez(temporary, **entry['arrays'])
+        os.replace(temporary, path)                                                       # whole or not there: another run never reads half of it
+
     def build(self, position):
+        if self.cached(position):
+            entry = self.load(position)
+            if entry is not None:
+                self.from_cache += 1
+                return entry
         record = self.record_at(position)
         source = self.builder.source(self.path_of(record['source']), record['source'], self.offset_at(position), self.jitter_at(position))
-        return self.builder.entry(record, source)
+        entry = self.builder.entry(record, source)
+        if self.cached(position):
+            self.save(position, entry)
+        return entry
 
     def _work(self):
         try:
@@ -249,7 +295,7 @@ class SftStream:
                 if self._error is not None:
                     raise RuntimeError(f'making the pictures of the pool failed: {self._error}') from self._error
                 if first and self.log:
-                    self.log(f'filling the pool: {len(self._entries)} of {self.pool}')
+                    self.log(f'filling the pool: {len(self._entries)} of {self.pool}' + (f' ({self.from_cache} from the cache)' if self.from_cache else ''))
                 self._lock.wait(5.0 if first else 1.0)
             out = [self._entries[p] for p in positions]
             for p in [p for p in self._entries if p < self._floor]:

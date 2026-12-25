@@ -185,6 +185,10 @@ python train.py --config $C --dataset runs/sft --tokenizer runs/tok.json --init 
 What the pool holds per record: the latents of the source and the target (fp16), the features of C-RADIO, the statistics and their quantized tokens, the statistics of the target, the target
 picture crop. The ids of the prompt and the slots of the banks are built when a sample is taken, because the dropout of the caption (`train.empty_rate.scene`) and the way a command is typed change them.
 
+The first pool is made once: its records are kept on disk (`train.pool_cache`, in `runs/cache/pools/<key>/` of the repository, about 2 MB a record), and the next run on the same dataset with the same seed and crop, the same
+draws of the crop and of the jitter and the same VAE and C-RADIO reads them instead of making them, so a pool of 100 is there in seconds and not in a minute. A change of any of those is another key and another folder; a file
+that is not whole is made again. The log says how many records came from the cache.
+
 ### Losses
 
 Flow matching on every outer pass (deep supervision, later passes weigh more), a colour loss at low noise on a decoded estimate (Lab, ΔE76 and

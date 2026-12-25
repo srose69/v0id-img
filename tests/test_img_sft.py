@@ -160,6 +160,34 @@ def same(a, b):
     return a.keys() == b.keys() and all(torch.equal(a[k], b[k]) for k in a)
 
 
+def test_the_first_pool_is_cached_and_a_run_with_the_same_key_reads_it(tiny, tmp_path, monkeypatch):
+    first = stream_of(tiny, cache=tmp_path, source_jitter=0.5)
+    first.start()
+    first.entries(0, list(range(first.pool + first.lookahead)))                       # the whole first pool, before a step lets the first of it go
+    made = [first.batch(step) for step in range(3)]
+    first.close()
+    files = sorted(first.cache.glob('*.npz'))
+    assert len(files) == first.pool + first.lookahead and first.from_cache == 0 and not list(first.cache.glob('*.tmp*'))
+    monkeypatch.setattr(tiny['builder'], 'source', lambda *a, **k: (_ for _ in ()).throw(AssertionError('the pool was made again')))
+    again = stream_of(tiny, cache=tmp_path, source_jitter=0.5)
+    try:
+        assert all(same(a, again.batch(step)) for step, a in enumerate(made)) and again.cache == first.cache and again.from_cache > 0         # the same batches, none of it made
+    finally:
+        again.close()
+    for other in (dict(seed=2), dict(source_jitter=0.25), dict(random_crop=False)):
+        assert stream_of(tiny, cache=tmp_path, **{'source_jitter': 0.5, **other}).cache != first.cache                                   # what the pool is a function of is in the key
+    monkeypatch.undo()
+    files[2].write_bytes(b'not an archive')                                                                                              # a file that is not whole is made again
+    repaired = stream_of(tiny, cache=tmp_path, source_jitter=0.5)
+    try:
+        repaired.start()
+        repaired.entries(0, list(range(repaired.pool + repaired.lookahead)))
+        assert repaired.load(2) is not None and repaired.from_cache == repaired.pool + repaired.lookahead - 1
+        assert all(same(a, repaired.batch(step)) for step, a in enumerate(made))
+    finally:
+        repaired.close()
+
+
 def test_the_target_of_an_identity_record_is_the_latents_of_its_source_not_another_pass_of_the_encoder(tiny):
     builder = tiny['builder']
     stream = stream_of(tiny)

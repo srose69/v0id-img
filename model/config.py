@@ -697,7 +697,7 @@ TRAIN_DEFAULTS = {
              'anchor': {'weight': 0.0, 'color': 0.0, 'position': 0.0, 'per_token': 6.0, 'radius': 4, 'coverage': 0.98, 'tolerance': 16.0}},
     'checkpoint': 'block', 'kernels': True, 'effort_mix': None, 'vbank_fit': 256, 'validation_fraction': 0.02, 'eval_every': 500, 'eval_examples': 64, 'patience': 8, 'log_every': 25, 'seed': 42,
     'vae': None, 'radio': None, 'trust_remote_code': False, 'tokenizer': None, 'out': None,
-    'dataset': None, 'presets': None, 'pool': 100, 'rotate': 1, 'workers': 4, 'random_crop': True, 'source_jitter': 0.5, 'prompt_noise': 0.3, 'park_encoders': True,
+    'dataset': None, 'presets': None, 'pool': 100, 'rotate': 1, 'workers': 4, 'pool_cache': True, 'random_crop': True, 'source_jitter': 0.5, 'prompt_noise': 0.3, 'park_encoders': True,
 }
 PATH_KEYS = ('vae', 'radio', 'tokenizer', 'out', 'dataset')
 
@@ -730,7 +730,7 @@ def train_section(source):
         raise ValueError(f'train.optim must be one of {OPTIMS}, got {section["optim"]!r}')
     if section['checkpoint'] not in CHECKPOINTS:
         raise ValueError(f'train.checkpoint must be one of {CHECKPOINTS}, got {section["checkpoint"]!r}')
-    for key in ('kernels', 'trust_remote_code', 'random_crop', 'park_encoders'):
+    for key in ('kernels', 'trust_remote_code', 'random_crop', 'park_encoders', 'pool_cache'):
         if not isinstance(section[key], bool):
             raise ValueError(f'train.{key} must be true or false')
     if section['qat_grad'] not in (None, 'e5m2', 'e4m3'):

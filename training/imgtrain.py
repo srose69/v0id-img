@@ -16,6 +16,7 @@ import argparse
 from datetime import datetime
 import json
 import math
+import os
 from pathlib import Path
 import random
 import signal
@@ -43,7 +44,7 @@ from .optim import build_optimizer
 
 FLAGS = (('stage', str), ('optim', str), ('steps', int), ('warmup', int), ('batch_size', int), ('grad_accum', int), ('lr', float), ('muon_lr', float),
          ('weight_decay', float), ('clip', float), ('checkpoint', str), ('kernels', bool), ('validation_fraction', float), ('eval_every', int), ('eval_examples', int),
-         ('patience', int), ('log_every', int), ('seed', int), ('pool', int), ('rotate', int), ('workers', int), ('random_crop', bool),
+         ('patience', int), ('log_every', int), ('seed', int), ('pool', int), ('rotate', int), ('workers', int), ('pool_cache', bool), ('random_crop', bool),
          ('source_jitter', float), ('prompt_noise', float), ('park_encoders', bool))
 
 
@@ -267,10 +268,18 @@ def open_dataset(args, cfg, section, tokenizer, hasher, vhasher, device):
     if radio is not None:
         with torch.no_grad():
             radio_dim = radio(torch.zeros(1, 3, 32, 32, device=device)).shape[-1]
-    builder = SFT.Builder(cfg, tokenizer, hasher, vhasher, codec, radio, crop, device, empty_scene=section['empty_rate']['scene'], prompt_noise=section['prompt_noise'], turn=turn)
+    fingerprint = {'vae': str(args.vae), 'vae_name': cfg.vae.name, 'radio': str(args.radio) if radio is not None else None, 'radio_dtype': str(radio.dtype) if radio is not None and hasattr(radio, 'dtype') else None}
+    builder = SFT.Builder(cfg, tokenizer, hasher, vhasher, codec, radio, crop, device, empty_scene=section['empty_rate']['scene'], prompt_noise=section['prompt_noise'], turn=turn,
+                          fingerprint=fingerprint)
     stream = SFT.SftStream(args.dataset, builder, section['pool'], section['rotate'], section['batch_size'], section['seed'],
-                           random_crop=section['random_crop'], source_jitter=section['source_jitter'], workers=section['workers'])
+                           random_crop=section['random_crop'], source_jitter=section['source_jitter'], workers=section['workers'],
+                           cache=pool_cache_root() if section['pool_cache'] else None)
     return codec, {'stage': header['stage'], 'grid': list(grid), 'radio_dim': radio_dim}, stream, stream.validation(section['eval_examples'])
+
+
+def pool_cache_root():
+    """Where the cache of the first pool is kept: ``runs/cache/pools`` of the repository (``V0ID_IMG_POOL_CACHE`` names another folder)."""
+    return Path(os.environ.get('V0ID_IMG_POOL_CACHE') or Path(__file__).resolve().parent.parent / 'runs' / 'cache' / 'pools')
 
 
 VOCAB_TABLES = ('embedding.weight', 'text_ple.token_table.weight')
@@ -365,7 +374,7 @@ def train(args, cfg, section):
     amp_dtype = torch.bfloat16 if device.type == 'cuda' and torch.cuda.is_bf16_supported() else None
     amp = lambda: torch.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_dtype is not None)
     started = time.monotonic()
-    log('start', stage=section['stage'], model=cfg.name, parameters=model.parameter_count(), device=str(device), optimizer=section['optim'], qat=qat,
+    log('start', loss=section['loss'], stage=section['stage'], model=cfg.name, parameters=model.parameter_count(), device=str(device), optimizer=section['optim'], qat=qat,
         steps=section['steps'], batch_size=section['batch_size'], grad_accum=section['grad_accum'], lr=section['lr'], warmup=section['warmup'],
         patience=section['patience'], data={'train': f'{len(train_set)} records of {args.dataset}', 'validation': f'{len(validation)} samples',
               'crop': f"{section['crop'][0]} x {section['crop'][1]} px = {grid[1]} x {grid[0]} tokens of 16 px (width x height)"},

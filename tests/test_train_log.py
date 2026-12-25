@@ -89,6 +89,27 @@ def test_the_blocks_of_the_log_are_apart_by_a_blank_line(tmp_path, capsys):
         assert all('\n\n' not in block for block in blocks) and not text.startswith('\n')
 
 
+LOSS = {'fm': 1.0, 'color': {'lab': 0.5, 'de': 0.5, 'stats': 0.25}, 'stat_head': 0.1, 'align': 0.1,
+        'anchor': {'weight': 1.0, 'color': 1.0, 'position': 1.0, 'per_token': 6.0, 'radius': 4, 'coverage': 0.98, 'tolerance': 16.0}}
+
+
+def test_the_header_names_the_losses_and_the_anchors_and_a_row_says_what_the_anchors_add(tmp_path):
+    log = RunLogger(tmp_path)
+    text = log.render('start', dict(start(), loss=LOSS))
+    assert re.search(r'loss\s+fm 1\s+colour lab 0\.5 de 0\.5 stats 0\.25\s+stat head 0\.1\s+align 0\.1', text) and 'total = fm + colour + stat + align' in text
+    assert re.search(r'anchors\s+weight 1\s+color 1\s+position 1\s+\(6 per token, radius 4 px, coverage 0\.98, tolerance 16 px\)', text)
+    off = dict(LOSS, anchor=dict(LOSS['anchor'], weight=0.0, color=0.0, position=0.0))
+    assert re.search(r'anchors\s+off\n', RunLogger(tmp_path).render('start', dict(start(), loss=off)) + '\n')
+    terms = {'fm': 1.8, 'color': 0.02, 'stat': 0.3, 'align': 0.9, 'anchor': 0.5, 'anchor_color': 0.004, 'anchor_pos': 0.005, 'anchor_level': 0.01}
+    anchors = log.render('train', dict(TRAIN, terms=terms)).splitlines()[2]
+    assert re.search(r'total\s+0\.5190', anchors)                                                                                # 1 x 0.5 + 1 x 0.004 + 1 x (0.005 + 0.01)
+    log.loss = dict(LOSS, anchor=dict(LOSS['anchor'], color=0.0, position=2.0), fm=2.0)
+    assert re.search(r'total\s+1\.0300', log.render('train', dict(TRAIN, terms=terms)).splitlines()[2])                          # by the coefficients of the run: 2 x 0.5 + 0 + 2 x 0.015
+    bare = RunLogger(tmp_path)
+    bare.render('start', start())                                                                                                # a run that did not say its coefficients
+    assert re.search(r'total\s+\d', bare.render('train', dict(TRAIN, terms=terms)).splitlines()[2]) is None                      # has no total of the anchors
+
+
 def test_the_data_of_a_run_is_a_line_a_part(tmp_path):
     log = RunLogger(tmp_path)
     text = log.render('start', dict(start(), data={'train': '1655 records', 'validation': '8 samples', 'crop': '512 x 288 px = 32 x 18 tokens of 16 px (width x height)'}))
